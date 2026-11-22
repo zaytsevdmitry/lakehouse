@@ -17,7 +17,7 @@
 
 
 set -e
-export LH_VERSION=1.1.2
+export LH_VERSION=1.2.0
 
 docker build -t yarina-hms:$LH_VERSION ./
 docker images

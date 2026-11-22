@@ -161,3 +161,11 @@ They only know which template to extract, build a unique jinja context, and pass
 
 [SparkTaskProcessorDQBody.java](../../yarina-task-executor-spark-dq-app/src/main/java/org/yarina/taskexecutor/spark/dq/service/SparkTaskProcessorDQBody.java)
 is compatible only with [SparkStandAloneClusterTaskProcessor.java](../src/main/java/org/yarina/taskexecutor/processor/spark/SparkStandAloneClusterTaskProcessor.java).
+
+Kafka-source Spark bodies (`continuousKafkaSparkTaskProcessorBody` and
+`timeBasedKafkaSparkTaskProcessorBody`) read topics through the
+[`yarina-spark-kafka-catalog`](../../yarina-spark-kafka-catalog/doc/README.md). They use the same
+`ScheduledTaskDTO` contract but additionally depend on a stable checkpoint, a target primary/unique
+key and an interval supplied by the scheduler. See the
+[Kafka processor bodies guide](../../yarina-task-executor-spark-dataset-app/doc/kafka-processor-bodies.md)
+for arguments, broker-timestamp semantics, checkpoint/idempotency rules and test commands.

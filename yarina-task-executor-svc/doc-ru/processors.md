@@ -161,3 +161,11 @@ TaskProcessorBody, использующие шаблоны SQLTemplate, совм
 
 [SparkTaskProcessorDQBody.java](../../yarina-task-executor-spark-dq-app/src/main/java/org/yarina/taskexecutor/spark/dq/service/SparkTaskProcessorDQBody.java)
 совместим только с [SparkStandAloneClusterTaskProcessor.java](../src/main/java/org/yarina/taskexecutor/processor/spark/SparkStandAloneClusterTaskProcessor.java).
+
+Тела Spark с источником Kafka (`continuousKafkaSparkTaskProcessorBody` и
+`timeBasedKafkaSparkTaskProcessorBody`) читают топики через
+[`yarina-spark-kafka-catalog`](../../yarina-spark-kafka-catalog/doc-ru/README.md). Они используют тот же
+контракт `ScheduledTaskDTO`, но дополнительно требуют стабильный чекпоинт, первичный/уникальный ключ
+цели и интервал от планировщика. Аргументы, семантика времени брокера, чекпоинт, идемпотентность и
+команды тестирования описаны в
+[руководстве по Kafka-телам процессоров](../../yarina-task-executor-spark-dataset-app/doc-ru/kafka-processor-bodies.md).

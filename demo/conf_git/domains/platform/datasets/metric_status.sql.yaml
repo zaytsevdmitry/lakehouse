@@ -1,0 +1,17 @@
+kind: script
+key: metric_status.sql
+value: |
+  SELECT
+    CAST(metricId AS BIGINT)                AS metric_id,
+    catalogName as catalog_name,
+    dataBaseSchemaName as database_schema_name,
+    table_name,
+    CAST(currentDateTime AS TIMESTAMP)      AS current_datetime,
+    CAST(targetDateTime AS TIMESTAMP)       AS target_datetime,
+    CAST(intervalStartDateTime AS TIMESTAMP) AS interval_start_datetime,
+    CAST(intervalEndDateTime AS TIMESTAMP)  AS interval_end_datetime,
+    status,
+    metric_key_name
+  FROM {{ refCat('metric_status_kafka') }}
+  WHERE metric_id IS NOT NULL
+    AND current_datetime IS NOT NULL

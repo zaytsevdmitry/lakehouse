@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project version="4">
   <component name="Encoding">
+    <file url="file://$PROJECT_DIR$/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/src/main/resources" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-cli/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-common-health/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-common-rest-client/src/main/java" charset="UTF-8" />
@@ -15,6 +17,7 @@
     <file url="file://$PROJECT_DIR$/yarina-job-launcher-for-spark/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-scheduler-rest-client/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-scheduler-svc/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/yarina-spark-kafka-catalog/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-spark-rest-client/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-state-rest-client/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-state-svc/src/main/java" charset="UTF-8" />
@@ -30,8 +33,6 @@
     <file url="file://$PROJECT_DIR$/yarina-ui-modeller-svc/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-ui-svc/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/yarina-validators/src/main/java" charset="UTF-8" />
-    <file url="file://$PROJECT_DIR$/src/main/java" charset="UTF-8" />
-    <file url="file://$PROJECT_DIR$/src/main/resources" charset="UTF-8" />
     <file url="file://$APPLICATION_HOME_DIR$/src/main/java" charset="UTF-8" />
     <file url="file://$APPLICATION_HOME_DIR$/src/main/resources" charset="UTF-8" />
   </component>

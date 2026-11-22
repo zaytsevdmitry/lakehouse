@@ -24,7 +24,8 @@ public class Types {
     public enum DataSourceType {
         FILE("file"),
         ICEBERG("iceberg"),
-        DATABASE("database");
+        DATABASE("database"),
+        KAFKA("kafka");
 
         public final String label;
 
