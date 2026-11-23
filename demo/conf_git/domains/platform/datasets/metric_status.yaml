@@ -1,10 +1,11 @@
 kind: DataSet
-keyName: metric_dq_status
-domainKeyName: ANALYTICS
+keyName: metric_status
 dataSourceKeyName: yarinastorage
-databaseSchemaName: masterdata_exchange
-tableName: metric_dq_status
+databaseSchemaName: data_quality
+tableName: metric_status
 description: DQ metric status history (append/MERGE by metricId+currentDateTime)
+scripts:
+  - key: metric_status.sql
 columnSchema:
   - name: metric_id
     dataType: bigint

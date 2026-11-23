@@ -20,6 +20,7 @@ package org.yarina.config.mapper.keyvalue;
 import org.yarina.config.entities.KeyValueAbstract;
 import org.yarina.config.exception.KeyValueEntityMergeException;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -50,9 +51,9 @@ public class KeyValueEntityMerger {
 
     public PropertiesIUDCase splitAbstractKeyValues(
             List<KeyValueAbstract> currentProperties,
-            Map<String,String> newProperties
+            Map<String,String> newPropertiesIU
     )throws KeyValueEntityMergeException {
-
+        Map<String,String> newProperties = newPropertiesIU==null?new HashMap<>(): new HashMap<>(newPropertiesIU);
         PropertiesIUDCase result = new PropertiesIUDCase();
         // delete and update
         currentProperties.forEach(currentProperty -> {

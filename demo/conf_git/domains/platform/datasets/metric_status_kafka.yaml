@@ -1,6 +1,5 @@
 kind: DataSet
 keyName: metric_status_kafka
-domainKeyName: ANALYTICS
 dataSourceKeyName: kafka_dq
 databaseSchemaName: ""
 tableName: metric_status
@@ -58,3 +57,4 @@ columnSchema:
     order: 9
 properties:
   key.column: metricId
+sources: {}

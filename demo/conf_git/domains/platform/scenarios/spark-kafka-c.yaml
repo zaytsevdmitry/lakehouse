@@ -1,0 +1,19 @@
+kind: ScenarioActTemplate
+keyName: spark-kafka-c
+description: Spark job scenario
+tasks:
+  - name: prepare
+    template: sparkTemplate
+    taskProcessorBody: createTableSQLProcessorBody
+    description: Create Spark table
+  - name: load
+    template: continuousKafkaTemplate
+  - name: compact
+    template: sparkTemplate
+    taskProcessorBody: compactTableSQLProcessorBody
+    description: Compact table
+dagEdges:
+  - from: prepare
+    to: load
+  - from: load
+    to: compact

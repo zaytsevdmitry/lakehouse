@@ -7,7 +7,6 @@ if len(sys.argv) < 3:
     print("Использование: python update_version.py <старая_версия> <новая_версия>")
     sys.exit(1)
 
-# Исправлено: извлекаем конкретные элементы из массива аргументов
 old_v = sys.argv[1]
 new_v = sys.argv[2]
 
@@ -38,8 +37,13 @@ for directory, mask in FILES_TO_UPDATE:
 
             # Стратегия замены в зависимости от расширения файла
             if filepath.endswith(('.yaml', '.yml')):
-                pattern = rf'(\bversion\s*:\s*["\']?){re.escape(old_v)}(["\']?)'
-                new_content = re.sub(pattern, rf'\g<1>{new_v}\g<2>', content)
+                # 1. Замена в ключе version:
+                pattern_ver = rf'(\bversion\s*:\s*["\']?){re.escape(old_v)}(["\']?)'
+                new_content = re.sub(pattern_ver, rf'\g<1>{new_v}\g<2>', content)
+
+                # 2. Замена в именах JAR-артефактов (-1.1.3-jar-with-dependencies.jar)
+                pattern_jar = rf'(-){re.escape(old_v)}(-jar-with-dependencies\.jar)'
+                new_content = re.sub(pattern_jar, rf'\g<1>{new_v}\g<2>', new_content)
 
             elif filepath.endswith('.xml'):
                 pattern = rf'(<revision>){re.escape(old_v)}(</revision>)'
