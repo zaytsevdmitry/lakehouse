@@ -135,10 +135,6 @@ class SparkAdapterBaseTest {
             return new SubmissionResponse("KillResponse", "KILLED", null, submissionId, true);
         }
 
-        @Override
-        public SubmissionResponse killAllSubmissions() {
-            return new SubmissionResponse("KillAllResponse", "KILLED", null, null, true);
-        }
 
         @Override
         public org.yarina.task.proxy.spark.dto.SubmissionStatusResponse getSubmissionStatus(String submissionId) {

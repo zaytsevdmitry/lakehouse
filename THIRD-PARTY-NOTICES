@@ -7,13 +7,16 @@ components are received are provided below.
 
 Provenance
 ----------
-Release 0.11.0: the set of resolved Maven artifacts was compared against tag 0.10.0
-(dependency:list, runtime scope, whole reactor). The only differences are this project's own
-modules renamed 0.10.0 -> 0.11.0; no third-party component was added or removed. In particular
-`org.eclipse.jgit:org.eclipse.jgit`, `org.eclipse.jgit.ssh.apache` and
-`tools.jackson.dataformat:jackson-dataformat-yaml` were already declared at tag 0.10.0 (by
-lakehouse-config-svc) and are only now also consumed by lakehouse-ui-svc, so sections 1-5 below
-are unchanged from 0.10.0.
+Release 1.2.0 (current state, compared against tag 1.1.1, Maven reactor POMs):
+- New module `yarina-spark-kafka-catalog` adds `org.apache.kafka:kafka-clients:3.7.1`
+  (compile, shipped with the catalog jar) — already listed in section 1; no new license.
+- `org.apache.spark:spark-sql-kafka-0-10_2.12` is declared as a `provided` dependency by
+  `yarina-spark-kafka-catalog` for classpath compatibility (same Spark 3.5.8 version). It is an
+  Apache Spark component under Apache-2.0 and is noted in section 1.
+- `javax.servlet:javax.servlet-api:3.1.0` is added as a `test` scope dependency by
+  `yarina-spark-kafka-catalog` only; it is not redistributed in release jars.
+- Internal Yarina modules and previously listed components (JGit, Jackson YAML, Spring, Spark,
+  Kafka clients, Testcontainers, etc.) remain unchanged in licensing terms.
 
 =======================================================================
 1. Apache License, Version 2.0 Components
@@ -45,7 +48,8 @@ The following components are licensed under the Apache License, Version 2.0:
 * Apache Kafka Clients (org.apache.kafka:kafka-clients)
   Copyright 2010-2024 The Apache Software Foundation.
 
-* Apache Spark (org.apache.spark:spark-core, spark-sql, spark-launcher_2.12)
+* Apache Spark (org.apache.spark:spark-core, spark-sql, spark-launcher_2.12,
+  spark-sql-kafka-0-10_2.12)
   Copyright 2014-2024 The Apache Software Foundation.
 
 * Spring Framework & Spring Boot Components (org.springframework.boot:*,

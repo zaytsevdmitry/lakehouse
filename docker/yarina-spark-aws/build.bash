@@ -25,4 +25,4 @@ cp -f ../../yarina-credential-providers-jdbc/target/yarina-credential-providers-
 cp -f ../../yarina-credential-providers-spark/target/yarina-credential-providers-spark-${LH_VERSION}.jar ./
 docker build  -t yarina-spark-aws:$LH_VERSION ./
 rm ./yarina*.jar
-docker images | grep yarina
+docker images | grep yarina | grep $LH_VERSION

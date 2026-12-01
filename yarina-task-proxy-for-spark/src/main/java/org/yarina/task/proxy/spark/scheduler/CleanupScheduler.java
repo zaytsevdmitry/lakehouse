@@ -19,6 +19,7 @@ package org.yarina.task.proxy.spark.scheduler;
 import jakarta.annotation.PreDestroy;
 import org.yarina.task.proxy.spark.adapter.SparkAdapter;
 import org.yarina.task.proxy.spark.config.ProxyConfig;
+import org.yarina.task.proxy.spark.dto.ExternalStatus;
 import org.yarina.task.proxy.spark.dto.SubmissionResponse;
 import org.yarina.task.proxy.spark.repository.SparkSubmissionRepository;
 import org.yarina.task.proxy.spark.service.SparkMetrics;
@@ -26,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.yarina.task.proxy.spark.service.SparkProxyService;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -49,12 +51,13 @@ public class CleanupScheduler {
     private final int batchSize;
     private final long retentionSeconds;
     private final List<ScheduledFuture<?>> futures = new CopyOnWriteArrayList<>();
-
+    private final SparkProxyService sparkProxyService;
     public CleanupScheduler(SparkSubmissionRepository repository,
                             SparkAdapter adapter,
                             TransactionTemplate transactionTemplate,
                             SparkMetrics sparkMetrics,
-                            ProxyConfig config) {
+                            ProxyConfig config,
+            SparkProxyService sparkProxyService) {
         this.repository = repository;
         this.adapter = adapter;
         this.transactionTemplate = transactionTemplate;
@@ -62,6 +65,7 @@ public class CleanupScheduler {
         this.batchSize = config.getCleanup().getBatchSize();
         this.poolSize = config.getCleanup().getPoolSize();
         this.retentionSeconds = config.getCleanup().getRetentionSeconds();
+        this.sparkProxyService = sparkProxyService;
         this.schedulerExecutor = Executors.newScheduledThreadPool(poolSize, r -> {
             Thread t = new Thread(r, "cleanup-scheduler");
             t.setDaemon(true);
@@ -87,39 +91,7 @@ public class CleanupScheduler {
     }
 
     private void processBatch() {
-        try {
-            transactionTemplate.executeWithoutResult(status -> {
-                List<Object[]> rows = repository.claimForCleanup(batchSize, retentionSeconds);
-                if (rows.isEmpty()) {
-                    log.info("No submissions to clear");
-                    return;
-                }
-
-                List<Long> toDelete = new ArrayList<>();
-
-                for (Object[] row : rows) {
-                    Long id = ((Number) row[0]).longValue();
-                    String submissionId = (String) row[1];
-
-                    try {
-                        SubmissionResponse result = adapter.clearCompleted(submissionId);
-                        if (Boolean.TRUE.equals(result.success())) {
-                            toDelete.add(id);
-                        } else {
-                            log.warn("Failed to clear submission {} in cluster, will retry", submissionId);
-                        }
-                    } catch (Exception e) {
-                        log.warn("Error clearing submission {}, will retry: {}", submissionId, e.getMessage());
-                    }
-                }
-
-                if (!toDelete.isEmpty()) {
-                    repository.deleteAllIds(toDelete);
-                    log.info("Cleanup completed: deleted {} terminal records", toDelete.size());
-                }
-            });
-        } catch (Exception e) {
-            log.error("CleanupScheduler processBatch error", e);
-        }
+        SubmissionResponse submissionResponse = sparkProxyService.clear();
+        log.info("Cleanup batch is {} ", submissionResponse.success());
     }
 }

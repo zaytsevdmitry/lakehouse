@@ -83,18 +83,6 @@ public class StandaloneSparkAdapter extends SparkAdapterBase {
         }
     }
 
-    @Override
-    public SubmissionResponse killAllSubmissions() {
-        try {
-            return restClient.post()
-                    .uri("/v1/submissions/killall")
-                    .retrieve()
-                    .body(SubmissionResponse.class);
-        } catch (Exception e) {
-            log.error("Failed to kill all standalone submissions: {}", e.getMessage(), e);
-            return new SubmissionResponse("KillAllResponse", ExternalStatus.FAILED.name(), null, null, false);
-        }
-    }
 
     @Override
     public SubmissionStatusResponse getSubmissionStatus(String submissionId) {

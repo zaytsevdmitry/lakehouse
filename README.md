@@ -56,7 +56,7 @@ United namespace
 | [yarina-task-executor-svc](yarina-task-executor-svc)                             | Release   | [doc](yarina-task-executor-svc/README.md)  |
 | [yarina-task-executor-spark-api](yarina-task-executor-spark-api)                 | Release   | [doc](yarina-task-executor-spark-api/doc/readme.md)                                          |
 | [yarina-task-executor-spark-dataset-app](yarina-task-executor-spark-dataset-app) | Release   | [Kafka bodies](yarina-task-executor-spark-dataset-app/doc/kafka-processor-bodies.md) |
-| [yarina-task-executor-spark-dq-app](yarina-task-executor-spark-dq-app)           | Prototype |                                                                                                 |
+| [yarina-task-executor-spark-dq-app](yarina-task-executor-spark-dq-app)           | Prototype | [doc](yarina-task-executor-spark-dq-app/doc/README.md)                                       |
 | [yarina-validators](yarina-validators)                                           | Prototype |                                                                                                 |
 | [yarina-ui-svc](yarina-ui-svc)                                                   | Release   | [doc](yarina-ui-svc/doc/readme.md)                                                           |
 | [yarina-airflow-integration](yarina-airflow-integration)                         | Release   | [doc](yarina-airflow-integration/README.md)                                                  |
@@ -76,6 +76,8 @@ United namespace
 [Scheduling](yarina-scheduler-svc/doc/scheduling/Scheduling.md)
 
 [States](yarina-state-svc/doc/state_model/state-models.MD)
+
+[DQ Spark module](./yarina-task-executor-spark-dq-app/doc/README.md)
 
 [Command line](./yarina-cli/doc/commandline.MD)
 

@@ -15,8 +15,12 @@
  * limitations under the License.
  */
 package org.yarina.task.proxy.spark.dto;
-public enum ExternalStatus {
 
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+public enum ExternalStatus {
     WAITING,
     SUBMITTED,
     RUNNING,
@@ -26,11 +30,27 @@ public enum ExternalStatus {
     KILLED,
     UNKNOWN;
 
+    private static final Set<ExternalStatus> FINAL_STATUSES = Set.of(
+            FINISHED,
+            KILLED,
+            FAILED,
+            ERROR
+    );
+
+    public static final Set<ExternalStatus> NOT_FINAL_STATUSES = Arrays.stream(values())
+            .filter(s -> !FINAL_STATUSES.contains(s))
+            .collect(Collectors.toUnmodifiableSet());
+
+    public static final Set<String> FINAL_STATUS_NAMES = FINAL_STATUSES.stream()
+            .map(Enum::name)
+            .collect(Collectors.toUnmodifiableSet());
+
+    public static final Set<String> NOT_FINAL_STATUS_NAMES = NOT_FINAL_STATUSES.stream()
+            .map(Enum::name)
+            .collect(Collectors.toUnmodifiableSet());
+
     public static boolean isFinalStatus(ExternalStatus status) {
-        return status == ExternalStatus.FINISHED ||
-                status == ExternalStatus.KILLED ||
-                status == ExternalStatus.FAILED ||
-                status == ExternalStatus.ERROR;
+        return status != null && FINAL_STATUSES.contains(status);
     }
 
     public static ExternalStatus fromInternal(String internalStatus) {

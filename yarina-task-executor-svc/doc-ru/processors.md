@@ -48,17 +48,26 @@ SparkStandAloneClusterTaskProcessor
   (с `SparkRestDeployFactory` для формирования URL); позже она была инлайнирована в
   [SparkStandAloneClusterTaskProcessor.java](../src/main/java/org/yarina/taskexecutor/processor/spark/SparkStandAloneClusterTaskProcessor.java)
 - адрес кластера берётся из аргумента `deploy.clusterUrl` в `taskProcessorArgs`
-  (`getMasterUrl()`); он уже содержит полный путь REST, например `http://host:port/v1/submissions`,
-  и используется как базовый URI для `SparkRestClientApi` (`buildSparkRestClientApi(baseURI)` на `RestClient`)
+  (приватный помощник `getMasterUrl()`, который отклоняет пустое значение); он уже содержит
+  полный путь REST, например `http://host:port/v1/submissions`, и используется как базовый
+  URI для `SparkRestClientApi` (`buildSparkRestClientApi(baseURI)` на `RestClient`)
 - приложение-драйвер параметризуется ключами `deploy.mainClass` и `deploy.appResource`
   (разрешаются в приоритете: taskProcessorArgs → datasource service.properties, через `Coalesce.apply`)
 - `deploy(...)` отправляет POST `/v1/submissions/create`, ожидает перехода в `RUNNING`
-  (таймаут `maxWaitToRunningStateTimeoutMs`, по умолчанию 120000 мс), опрашивает статус каждые
-  `sparkJobStatusCheckIntervalMs` (по умолчанию 3000 мс) до финального статуса
-  (`FINISHED`/`KILLED`/`FAILED`/`ERROR`) и падает на негативных статусах
-  (`KILLED`, `FAILED`, `ERROR`)
-- превышение лимита `DRIVER_STATE_NULL_LIMIT` (30) опросов с `driverState` null/`UNKNOWN` после `RUNNING`
-  прерывает задачу, если запись о драйвере исчезла у мастера
+  (таймаут `maxWaitToRunningStateTimeoutMs`, по умолчанию 120000 мс) и опрашивает статус
+  каждые `sparkJobStatusCheckIntervalMs` (по умолчанию 10000 мс) до финального статуса
+- статусы разбираются в enum `ApplicationStatus` через `nullSafeValueOf` (отсутствующий
+  или неизвестный `driverState` становится `UNKNOWN`); `isFinalStatus` покрывает
+  `FINISHED`/`KILLED`/`FAILED`/`ERROR`, а `isNegativeStatus` — `KILLED`/`FAILED`/`ERROR`;
+  после финального негативного статуса задача падает с сообщением мастера
+- если `RUNNING` не достигнут за `maxWaitToRunningStateTimeoutMs`, процессор отменяет
+  подстановку через `POST /kill/{submissionId}` (`killSubmission`) и падает с последним
+  наблюдённым статусом
+- после `RUNNING` мастер может вернуть `success=false` без `driverState`, когда запись о
+  драйвере исчезла; `DRIVER_STATE_NULL_LIMIT` (30) подряд опросов с `UNKNOWN`/null
+  запускают ту же отмену и падают с указанием `submissionId` для разбора
+- ошибка отмены логируется (`Failed to kill Spark submission <id>`) и никогда не скрывает
+  исходную ошибку
 
 Ничего не знают о логике задачи. Ответственность — разбор конфигурации, чтобы параметризовать spark-driver в конкретном кластере.
 Не работают с локальным запуском драйвера, т.к. это сильно утяжелит сам сервис и размоет границы его ответственности.
@@ -161,6 +170,9 @@ TaskProcessorBody, использующие шаблоны SQLTemplate, совм
 
 [SparkTaskProcessorDQBody.java](../../yarina-task-executor-spark-dq-app/src/main/java/org/yarina/taskexecutor/spark/dq/service/SparkTaskProcessorDQBody.java)
 совместим только с [SparkStandAloneClusterTaskProcessor.java](../src/main/java/org/yarina/taskexecutor/processor/spark/SparkStandAloneClusterTaskProcessor.java).
+Модуль, конфигурация датасета/`constraintLevelCheck`, тестовые наборы, пороги и вывод в
+Kafka описаны в
+[руководстве по Spark DQ-модулю](../../yarina-task-executor-spark-dq-app/doc-ru/README.md).
 
 Тела Spark с источником Kafka (`continuousKafkaSparkTaskProcessorBody` и
 `timeBasedKafkaSparkTaskProcessorBody`) читают топики через

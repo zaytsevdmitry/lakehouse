@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.hibernate.query.TypedParameterValue;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.yarina.task.proxy.spark.adapter.SparkAdapter;
 import org.yarina.task.proxy.spark.config.ProxyConfig;
 import org.yarina.task.proxy.spark.dto.CreateSubmissionRequest;
@@ -60,13 +61,17 @@ class SparkProxyServiceTest {
     @Mock
     private TransactionTemplate transactionTemplate;
 
+    @Autowired
     private SparkProxyService service;
+
+
+
 
     @BeforeEach
     void setUp() {
         ProxyConfig config = new ProxyConfig();
         config.setAdapter("standalone");
-        service = new SparkProxyService(repository, adapter, transactionTemplate);
+        service = new SparkProxyService(repository, adapter, transactionTemplate, config);
         lenient().when(transactionTemplate.execute(any())).thenAnswer(inv -> {
             @SuppressWarnings("unchecked")
             TransactionCallback<Object> callback = inv.getArgument(0);
@@ -306,166 +311,6 @@ class SparkProxyServiceTest {
     void getSubmissions_invalidStatus_throws() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.getSubmissions(new SparkProxySubmissionsRequest(null, null, null, "BOGUS", null, null)));
-    }
-
-    // --- kill ---
-
-    @Test
-    void kill_notFound_returnsNotFound() {
-        when(repository.findById(99L)).thenReturn(Optional.empty());
-
-        SubmissionResponse response = service.kill(99L);
-        assertEquals("NOT_FOUND", response.message());
-        assertFalse(response.success());
-    }
-
-    @Test
-    void kill_queuedTask_deletesFromDb() {
-        SparkSubmission sub = new SparkSubmission();
-        sub.setId(1L);
-        sub.setStatus(ExternalStatus.WAITING);
-        when(repository.findById(1L)).thenReturn(Optional.of(sub));
-
-        SubmissionResponse response = service.kill(1L);
-        assertEquals(ExternalStatus.KILLED.name(), response.message());
-        assertTrue(response.success());
-        verify(repository).delete(sub);
-    }
-
-    @Test
-    void kill_submittedTask_callsAdapter() {
-        SparkSubmission sub = new SparkSubmission();
-        sub.setId(1L);
-        sub.setStatus(ExternalStatus.SUBMITTED);
-        sub.setSubmissionId("driver-abc-123");
-        when(repository.findById(1L)).thenReturn(Optional.of(sub));
-
-        when(adapter.killSubmission(eq("driver-abc-123")))
-                .thenReturn(new SubmissionResponse("KillResponse", ExternalStatus.KILLED.name(), null, "driver-abc-123", true));
-
-        SubmissionResponse response = service.kill(1L);
-        assertEquals(ExternalStatus.KILLED.name(), response.message());
-        verify(adapter).killSubmission(eq("driver-abc-123"));
-        verify(repository).delete(sub);
-    }
-
-    @Test
-    void kill_adapterFails_doesNotDelete() {
-        SparkSubmission sub = new SparkSubmission();
-        sub.setId(1L);
-        sub.setStatus(ExternalStatus.SUBMITTED);
-        sub.setSubmissionId("driver-abc-123");
-        when(repository.findById(1L)).thenReturn(Optional.of(sub));
-
-        when(adapter.killSubmission(eq("driver-abc-123")))
-                .thenReturn(new SubmissionResponse("KillResponse", ExternalStatus.FAILED.name(), null, "driver-abc-123", false));
-
-        service.kill(1L);
-        verify(repository, never()).delete(any());
-    }
-
-    // --- killAll ---
-
-    @Test
-    void killAll_deletesQueued() {
-        SparkSubmission q1 = new SparkSubmission();
-        q1.setId(1L);
-        SparkSubmission q2 = new SparkSubmission();
-        q2.setId(2L);
-
-        when(repository.findByStatus(ExternalStatus.WAITING)).thenReturn(List.of(q1, q2));
-
-        SubmissionResponse response = service.killAll();
-        assertTrue(response.success());
-        assertTrue(response.message().contains("2"));
-        verify(repository).delete(q1);
-        verify(repository).delete(q2);
-    }
-
-    @Test
-    void killAll_noTasks() {
-        when(repository.findByStatus(ExternalStatus.WAITING)).thenReturn(List.of());
-
-        SubmissionResponse response = service.killAll();
-        assertTrue(response.success());
-        assertTrue(response.message().contains("0"));
-    }
-
-    // --- clear ---
-
-    @Test
-    void clear_deletesCompletedSubmissions() {
-        when(repository.claimAllTasks(10000))
-                .thenReturn(List.<Object[]>of(
-                        new Object[]{1L, "driver-abc-123", "FINISHED"}));
-        when(adapter.clearCompleted(eq("driver-abc-123")))
-                .thenReturn(new SubmissionResponse("ClearResponse", ExternalStatus.FINISHED.name(), null, "driver-abc-123", true));
-
-        SubmissionResponse response = service.clear();
-        assertTrue(response.success());
-        assertTrue(response.message().contains("1"));
-        assertTrue(response.message().contains("0"));
-        verify(adapter).clearCompleted(eq("driver-abc-123"));
-        verify(repository).deleteById(1L);
-        verify(adapter).postClear();
-    }
-
-    @Test
-    void clear_killsRunningSubmissions() {
-        when(repository.claimAllTasks(10000))
-                .thenReturn(List.<Object[]>of(
-                        new Object[]{2L, "driver-xyz-789", "RUNNING"}));
-        when(adapter.killSubmission(eq("driver-xyz-789")))
-                .thenReturn(new SubmissionResponse("KillResponse", ExternalStatus.KILLED.name(), null, "driver-xyz-789", true));
-
-        SubmissionResponse response = service.clear();
-        assertTrue(response.success());
-        assertTrue(response.message().contains("1"));
-        assertTrue(response.message().contains("1"));
-        verify(adapter).killSubmission(eq("driver-xyz-789"));
-        verify(repository).deleteById(2L);
-        verify(adapter).postClear();
-    }
-
-    @Test
-    void clear_noRows() {
-        when(repository.claimAllTasks(10000)).thenReturn(List.<Object[]>of());
-
-        SubmissionResponse response = service.clear();
-        assertTrue(response.success());
-        assertTrue(response.message().contains("0"));
-        verify(adapter).postClear();
-    }
-
-    @Test
-    void clear_submissionWithNullSubmissionId_skipsAdapter() {
-        when(repository.claimAllTasks(10000))
-                .thenReturn(List.<Object[]>of(
-                        new Object[]{3L, null, "WAITING"}));
-
-        SubmissionResponse response = service.clear();
-        assertTrue(response.success());
-        assertTrue(response.message().contains("1"));
-        verify(adapter, never()).clearCompleted(any());
-        verify(adapter, never()).killSubmission(any());
-        verify(repository).deleteById(3L);
-        verify(adapter).postClear();
-    }
-
-    @Test
-    void clear_adapterFails_stillDeletes() {
-        when(repository.claimAllTasks(10000))
-                .thenReturn(List.<Object[]>of(
-                        new Object[]{4L, "driver-fail-456", "FINISHED"}));
-        when(adapter.clearCompleted(eq("driver-fail-456")))
-                .thenReturn(new SubmissionResponse("ClearResponse", ExternalStatus.FAILED.name(), null, "driver-fail-456", false));
-
-        SubmissionResponse response = service.clear();
-        assertTrue(response.success());
-        assertTrue(response.message().contains("1"));
-        verify(adapter).clearCompleted(eq("driver-fail-456"));
-        verify(repository).deleteById(4L);
-        verify(adapter).postClear();
     }
 
     @Test

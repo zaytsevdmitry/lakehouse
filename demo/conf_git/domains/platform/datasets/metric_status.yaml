@@ -27,15 +27,15 @@ columnSchema:
     dataType: timestamp
     nullable: false
     order: 4
-  - name: target_date_time
+  - name: target_datetime
     dataType: timestamp
     nullable: true
     order: 5
-  - name: interval_start_date_time
+  - name: interval_start_datetime
     dataType: timestamp
     nullable: true
     order: 6
-  - name: interval_end_date_time
+  - name: interval_end_datetime
     dataType: timestamp
     nullable: true
     order: 7

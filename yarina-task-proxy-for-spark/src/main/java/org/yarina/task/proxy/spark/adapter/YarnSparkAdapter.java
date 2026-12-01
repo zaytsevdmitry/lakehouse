@@ -84,31 +84,7 @@ public class YarnSparkAdapter extends SparkAdapterBase {
         }
     }
 
-    @Override
-    public SubmissionResponse killAllSubmissions() {
-        RestClient restClient = RestClient.builder().baseUrl(restUrl).build();
-        try {
-            List<YarnAppInfo> apps = listApps(restClient, "NEW,NEW_SAVING,SUBMITTED,ACCEPTED,RUNNING");
-            int killed = 0;
-            for (YarnAppInfo app : apps) {
-                try {
-                    restClient.method(HttpMethod.DELETE)
-                            .uri(API_BASE + "/apps/{appId}", app.id)
-                            .retrieve()
-                            .body(YarnKillResponse.class);
-                    killed++;
-                    log.info("Killed YARN application {}", app.id);
-                } catch (Exception e) {
-                    log.error("Failed to kill YARN application {}: {}", app.id, e.getMessage(), e);
-                }
-            }
-            log.warn("Killed {} YARN applications", killed);
-            return new SubmissionResponse("KillAllResponse", ExternalStatus.KILLED.name() + " " + killed + " apps", null, null, true);
-        } catch (Exception e) {
-            log.error("Failed to list/kill YARN apps: {}", e.getMessage(), e);
-            return new SubmissionResponse("KillAllResponse", ExternalStatus.FAILED.name(), null, null, false);
-        }
-    }
+
 
     @Override
     public SubmissionStatusResponse getSubmissionStatus(String submissionId) {

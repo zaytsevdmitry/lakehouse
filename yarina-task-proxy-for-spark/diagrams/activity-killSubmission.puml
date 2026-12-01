@@ -11,55 +11,91 @@ start
 
 |Service|
 
-:SELECT * FROM spark_submissions WHERE id = {submissionId};
+:transactionTemplate.execute(doKill);
 
-if (Record found?) then (yes)
+:SELECT * FROM spark_submissions\nWHERE id = {submissionId}\nFOR UPDATE NOWAIT;
 
-    if (real submissionId IS NULL?) then (yes)
+note right
+  If another transaction holds the row lock,
+  CannotAcquireLockException is translated into
+  HTTP 200 with success=false ("being processed").
+end note
 
-        :Task not in cluster (WAITING);
-        :DELETE FROM spark_submissions WHERE id = {submissionId};
+if (Row found?) then (no)
+
+    |Controller|
+
+    :Return KillResponse(message="NOT_FOUND", success=false);
+    stop
+
+else (yes)
+
+    if (Status = WAITING?) then (yes)
+
+        |Service|
+
+        :status = KILLED;
+        :message = "Killed while waiting in queue";
 
         |Controller|
 
-        :Return CreateSubmissionResponse(message=KILLED, submissionId={submissionId}, success=true);
+        :Return KillResponse(message="KILLED", success=true);
+        stop
+
+    elseif (Status is final?) then (yes)
+
+        |Controller|
+
+        :Return KillResponse(
+        message="Submission is already in final status: ...",
+        success=false);
         stop
 
     else (no)
 
-        |Adapter|
-
-        :adapter.killSubmission(realSubmissionId);
-
-        if (success?) then (yes)
-
-            |Service|
-
-            :DELETE FROM spark_submissions WHERE id = {submissionId};
+        if (submissionId IS NULL?) then (yes)
 
             |Controller|
 
-            :Return CreateSubmissionResponse(message=KILLED, submissionId={submissionId}, success=true);
+            :Return KillResponse(
+            message="Submission has no external submissionId, cannot kill",
+            success=false);
             stop
 
         else (no)
 
-            |Controller|
+            |Adapter|
 
-            :Return CreateSubmissionResponse(message=FAILED, submissionId={submissionId}, success=false);
-            stop
+            :adapter.killSubmission(realSubmissionId);
 
+            if (success?) then (yes)
+
+                |Service|
+
+                :status = KILLED;
+                :message = "Killed in Spark";
+
+                |Controller|
+
+                :Return KillResponse(message="KILLED", success=true);
+                stop
+
+            else (no)
+
+                |Service|
+
+                :setRollbackOnly();
+
+                |Controller|
+
+                :Return KillResponse(
+                message="Failed to kill submission: ...",
+                success=false);
+                stop
+
+            endif
         endif
-
     endif
-
-else (no)
-
-    |Controller|
-
-    :Return CreateSubmissionResponse(message=NOT_FOUND, submissionId={submissionId}, success=false);
-    stop
-
 endif
 
 @enduml

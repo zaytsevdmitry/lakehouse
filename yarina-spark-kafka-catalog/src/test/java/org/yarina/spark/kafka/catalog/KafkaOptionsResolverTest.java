@@ -17,6 +17,7 @@
 package org.yarina.spark.kafka.catalog;
 
 import org.junit.jupiter.api.Test;
+import org.yarina.client.api.constant.Types;
 import org.yarina.client.api.dto.configs.datasource.DataSourceDTO;
 import org.yarina.client.api.dto.configs.datasource.ServiceDTO;
 import org.yarina.security.spi.SecretProvider;
@@ -85,6 +86,21 @@ class KafkaOptionsResolverTest {
                 Map.of("MaxOffsetsPerTrigger", "7"), KafkaOptionsResolver.OPT_MAX_OFFSETS_PER_TRIGGER));
     }
 
+    @Test
+    void rejectsAnyDataSourceTypeExceptKafka() {
+        DataSourceDTO iceberg = kafkaDataSource();
+        iceberg.setDataSourceType(Types.DataSourceType.ICEBERG);
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> KafkaOptionsResolver.resolve(iceberg, Map.of()));
+        assertTrue(error.getMessage().contains("must be '" + Types.DataSourceType.KAFKA + "'"),
+                error.getMessage());
+        assertTrue(error.getMessage().contains("iceberg"), error.getMessage());
+
+        DataSourceDTO untyped = kafkaDataSource();
+        untyped.setDataSourceType(null);
+        assertThrows(IllegalArgumentException.class, () -> KafkaOptionsResolver.resolve(untyped, Map.of()));
+    }
+
     private static DataSourceDTO kafkaDataSource() {
         ServiceDTO service = new ServiceDTO();
         service.setHost("broker");
@@ -98,6 +114,7 @@ class KafkaOptionsResolverTest {
         service.setProperties(properties);
         DataSourceDTO dataSource = new DataSourceDTO();
         dataSource.setKeyName("kafka_src");
+        dataSource.setDataSourceType(Types.DataSourceType.KAFKA);
         dataSource.setService(service);
         return dataSource;
     }

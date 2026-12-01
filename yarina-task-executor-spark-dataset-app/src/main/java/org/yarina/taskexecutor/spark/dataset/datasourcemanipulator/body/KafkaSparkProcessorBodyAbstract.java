@@ -357,9 +357,15 @@ public abstract class KafkaSparkProcessorBodyAbstract extends SparkProcessorBody
         return catalogName.trim();
     }
 
-    /** Fully qualified catalog table to read from. */
+    /**
+     * Fully qualified catalog table to read from. The table identifier is the source dataset's key,
+     * because the catalog resolves metadata through {@code getDataSetDTO(keyName)}. The dataset's
+     * {@code tableName} is the physical Kafka topic and is used by the catalog internally.
+     */
     protected String sourceTable(DataSetDTO source, String catalogName) {
-        return catalogName + "." + source.getTableName();
+        String keyName = source.getKeyName() == null || source.getKeyName().isBlank()
+                ? source.getTableName() : source.getKeyName();
+        return catalogName + "." + keyName;
     }
 
     /** Attach the source topic key to a stream/batch so several topics can share one query. */

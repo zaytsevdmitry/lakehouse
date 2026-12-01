@@ -110,9 +110,14 @@ public final class KafkaTableCatalog implements TableCatalog {
         Map<String, String> options = KafkaOptionsResolver.resolve(
                 dataSource, config.mergedOptions(dataSet.getProperties()));
 
+        // The catalog identifier is DataSetDTO.keyName (used for the metadata lookup above), while
+        // the physical Kafka topic is DataSetDTO.tableName. They may differ: a target dataset and
+        // its Kafka source dataset can share a table name but have different key names.
+        String topic = dataSet.getTableName() == null || dataSet.getTableName().isBlank()
+                ? ident.name() : dataSet.getTableName();
         KafkaTable table = new KafkaTable(
                 qualifyName(ident),
-                ident.name(),
+                topic,
                 schema,
                 dataSet.getDataSourceKeyName(),
                 options,

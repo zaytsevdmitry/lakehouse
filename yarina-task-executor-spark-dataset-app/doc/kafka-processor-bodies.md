@@ -68,9 +68,12 @@ Other requirements:
 * The bodies inject the already-owned `ConfigRestClientApi` into the catalog with
   `KafkaCatalogConfig.setConfigRestClientApi(...)`. No credentials are logged or persisted in plain
   text; the catalog resolves secrets via `SecretResolver`.
-* Each Kafka source `DataSetDTO` must have `tableName` equal to the topic name and `columnSchema` from
-  which the catalog derives the payload schema. Payload columns cannot be named `timestamp`, `offset`
-  or `valueSize` — these are read-only broker metadata columns added by the catalog (collisions are
+* Each Kafka source `DataSetDTO` must have `tableName` equal to the physical topic name and
+  `columnSchema` from which the catalog derives the payload schema. The bodies read the catalog table
+  named after the source dataset's **keyName** (`mykafka.orders_kafka` above): the catalog looks up
+  metadata via `getDataSetDTO(keyName)` and uses `tableName` only as the Kafka topic. `keyName` and
+  `tableName` may therefore differ. Payload columns cannot be named `timestamp`, `offset` or
+  `valueSize` — these are read-only broker metadata columns added by the catalog (collisions are
   rejected case-insensitively).
 * Topic schemas should be union-compatible when several Kafka sources are declared: columns with the
   same name must have compatible types, missing columns are filled with nulls.
@@ -105,6 +108,12 @@ Other requirements:
 | `triggerInterval` | no | Spark `Trigger.ProcessingTime` string, e.g. `"5 seconds"`. Without it Spark schedules batches as fast as possible. |
 | `startingOffsets` | no | Starting offsets for a **new** checkpoint (`earliest`, `latest` or a JSON offset map). After a restart the checkpoint wins. Note that a missing checkpoint always means a fresh start and a potential replay. |
 | `watchdogTimeoutMs` | no | Safety timeout for the watchdog (default 600000 ms). A timeout stops the query but does not fail the task when no batch was pending. |
+
+### Architecture and covered use cases
+
+![ContinuousKafkaSparkTaskProcessorBody use cases](continuous-kafka-usecases.png)
+
+Diagram source: [`continuous-kafka-usecases.plantuml`](continuous-kafka-usecases.plantuml).
 
 ### Offsets, checkpoints and failure semantics
 

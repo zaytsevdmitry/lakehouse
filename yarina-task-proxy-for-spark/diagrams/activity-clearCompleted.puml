@@ -1,5 +1,5 @@
 @startuml
-title clearCompleted — POST /clear
+title clearCompleted — POST /clear and CleanupScheduler
 
 |Controller|
 |Service|
@@ -7,27 +7,52 @@ title clearCompleted — POST /clear
 
 start
 
-:HTTP POST /v1/submissions/clear;
+:POST /v1/submissions/clear
+(CONTROL role required)
+or CleanupScheduler.processBatch();
 
 |Service|
 
-:SELECT * FROM spark_submissions WHERE status = FINISHED;
+:SparkProxyService.clear();
+
+:SELECT id, submission_id
+FROM spark_submissions
+WHERE status IN ('FINISHED','KILLED','FAILED','ERROR')
+  AND updated_at < now() - retentionSeconds
+ORDER BY updated_at ASC
+FOR UPDATE SKIP LOCKED
+LIMIT batchSize;
 
 while (more submissions?) is (yes)
 
     |Adapter|
 
-    :adapter.clearCompleted();
+    :adapter.clearCompleted(submissionId);
 
     |Service|
 
-    :DELETE FROM spark_submissions WHERE id = {id};
+    if (success?) then (yes)
+
+        :add id to toDelete;
+
+    else (no)
+
+        :log WARN, keep row for next cycle;
+
+    endif
 
 endwhile (no)
 
+:DELETE FROM spark_submissions WHERE id IN (:ids);
+
 |Controller|
 
-:Return CreateSubmissionResponse(message=Cleared N submissions, success=true);
+:Return ClearResponse(success=true);
+
+note right
+  Exceptions are caught inside clear():
+  HTTP 200 with success=false.
+end note
 
 stop
 

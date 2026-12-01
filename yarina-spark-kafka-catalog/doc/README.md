@@ -70,10 +70,15 @@ An injected client takes precedence over the `configRestClientApi` option. Use
 
 For a table `mykafka.orders`:
 
-1. `ConfigRestClientApi.getDataSetDTO("orders")` must return a `DataSetDTO`.
-   - `keyName` normally equals the topic name.
+1. `ConfigRestClientApi.getDataSetDTO("orders")` must return a `DataSetDTO`. The table name is the
+   dataset's **`keyName`**, not its `tableName`.
+   - `keyName` is the metadata key and the catalog table name. It may differ from `tableName` when a
+     Kafka source dataset and another dataset share a physical table name.
+   - `tableName` (when set) is the **physical Kafka topic** consumed by this table; if it is empty,
+     the catalog falls back to the table name.
    - `columnSchema` defines the Spark schema; set `ColumnDTO.order` to guarantee column order.
-   - `dataSourceKeyName` points to the Kafka datasource.
+   - `dataSourceKeyName` points to a `DataSourceDTO` with `dataSourceType = kafka`. Other types are
+     rejected with `IllegalArgumentException`.
    - `properties` may contain additional options such as `key.column` or Kafka client settings.
 2. `ConfigRestClientApi.getDataSourceDTO(dataSourceKeyName)` must return a `DataSourceDTO`.
    - `databaseProtocol` should be `kafka` when present.

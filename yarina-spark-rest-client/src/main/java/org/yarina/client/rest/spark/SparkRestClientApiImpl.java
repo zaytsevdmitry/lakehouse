@@ -20,6 +20,7 @@ package org.yarina.client.rest.spark;
 import org.yarina.client.rest.RestClientHelper;
 import org.yarina.client.rest.spark.standalone.CreateRequest;
 import org.yarina.client.rest.spark.standalone.CreateResponse;
+import org.yarina.client.rest.spark.standalone.KillResponse;
 import org.yarina.client.rest.spark.standalone.StatusResponse;
 import org.springframework.stereotype.Service;
 
@@ -63,5 +64,12 @@ public class SparkRestClientApiImpl implements SparkRestClientApi {
     public StatusResponse getStatus(String submissionId) {
         return restClientHelper
                 .getDtoOne(String.format("/status/%s", submissionId), StatusResponse.class);
+    }
+
+    @Override
+    public KillResponse killSubmission(String submissionId) {
+        return restClientHelper.postDTO(
+                String.format("/kill/%s", submissionId),
+                KillResponse.class);
     }
 }

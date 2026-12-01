@@ -5,8 +5,8 @@ taskProcessorBody: continuousKafkaSparkTaskProcessorBody
 description: load DQ metric status from Kafka to Iceberg
 taskProcessorArgs:
   # --- ContinuousKafkaSparkTaskProcessorBody ---
-  maxIterations: "10"
+  maxIterations: "1"
   maxOffsetsPerTrigger: "10000"
   checkpointLocation: "s3a://data/checkpoints/metric_dq_status/kafka"
   triggerInterval: "1 minute"
-  watchdogTimeoutMs: "600000"
+  watchdogTimeoutMs: "120000"

@@ -29,10 +29,12 @@ import org.yarina.client.api.utils.conf.SparkConfUtil;
 import org.yarina.client.rest.RestClientHelper;
 import org.yarina.client.rest.config.ConfigRestClientConstants;
 import org.yarina.client.rest.scheduler.SchedulerRestClientConstants;
+import org.yarina.client.rest.spark.ApplicationStatus;
 import org.yarina.client.rest.spark.SparkRestClientApi;
 import org.yarina.client.rest.spark.SparkRestClientApiImpl;
 import org.yarina.client.rest.spark.standalone.CreateRequest;
 import org.yarina.client.rest.spark.standalone.CreateResponse;
+import org.yarina.client.rest.spark.standalone.KillResponse;
 import org.yarina.client.rest.spark.standalone.StatusResponse;
 import org.yarina.jinja.java.JinJavaUtils;
 import org.yarina.taskexecutor.processor.AbstractTaskProcessor;
@@ -64,17 +66,13 @@ public class SparkStandAloneClusterTaskProcessor extends AbstractTaskProcessor {
     private final Integer sparkJobStatusCheckIntervalMs;
     private final long maxWaitToRunningStateTimeoutMs;
     private final int DRIVER_STATE_NULL_LIMIT = 30;
-    //todo other final status
-    private final List<String> finalStatusNames = List.of("FINISHED", "KILLED", "FAILED", "ERROR");
-    private final List<String> negativeStatusNames = List.of("KILLED", "FAILED" , "ERROR");
-
 
     public SparkStandAloneClusterTaskProcessor(
             RestClient.Builder restClientBuilder,
             @Value("${yarina.client.rest.config.server.url}") String restConfUrl,
             @Value("${yarina.client.rest.scheduler.server.url}") String restSchedulerUrl,
-            @Value("${yarina.task-executor.processor.sparkStandAloneClusterTaskProcessor.sparkJobStatusCheckIntervalMs:3000}") Integer sparkJobStatusCheckIntervalMs,
-            @Value("${yarina.task-executor.processor.sparkStandAloneClusterTaskProcessor.maxWaitToRunningStateTimeoutMs:3000}") long maxWaitToRunningStateTimeoutMs
+            @Value("${yarina.task-executor.processor.sparkStandAloneClusterTaskProcessor.sparkJobStatusCheckIntervalMs:10000}") Integer sparkJobStatusCheckIntervalMs,
+            @Value("${yarina.task-executor.processor.sparkStandAloneClusterTaskProcessor.maxWaitToRunningStateTimeoutMs:120000}") long maxWaitToRunningStateTimeoutMs
     ) {
 
         this.restConfUrl = restConfUrl;
@@ -140,14 +138,6 @@ public class SparkStandAloneClusterTaskProcessor extends AbstractTaskProcessor {
                 appArgs);
     }
 
-    public boolean isStatusFinal(String statusName) {
-        return statusName != null && finalStatusNames.contains(statusName);
-    }
-
-    public boolean isStatusNegative(String statusName) {
-        return statusName != null && negativeStatusNames.contains(statusName);
-    }
-
     public SparkRestClientApi buildSparkRestClientApi(String baseURI) {
         DefaultUriBuilderFactory defaultUriBuilderFactory = new DefaultUriBuilderFactory(baseURI);
         defaultUriBuilderFactory.setEncodingMode(DefaultUriBuilderFactory.EncodingMode.NONE);
@@ -162,7 +152,7 @@ public class SparkStandAloneClusterTaskProcessor extends AbstractTaskProcessor {
     private void deploy(
             String mainClass,
             String appResource,
-            String severUrl,
+            String serverUrl,
             Map<String, String> sparkProperties,
             List<String> sparkArgs) throws TaskFailedException, TaskConfigurationException {
         CreateRequest createRequest = new CreateRequest();
@@ -174,7 +164,7 @@ public class SparkStandAloneClusterTaskProcessor extends AbstractTaskProcessor {
         CreateResponse createResponse = null;
 
         try {
-            createResponse =buildSparkRestClientApi(severUrl).createSubmission(createRequest);
+            createResponse =buildSparkRestClientApi(serverUrl).createSubmission(createRequest);
         } catch (RestClientResponseException e) {
             throw new TaskConfigurationException("Deploy failed. Response error", e);
         }
@@ -183,7 +173,8 @@ public class SparkStandAloneClusterTaskProcessor extends AbstractTaskProcessor {
                 "Task  submitted as {}",
                 createResponse.getSubmissionId());
 
-        StatusResponse status = null;
+        StatusResponse statusResponse = null;
+        ApplicationStatus status = null;
         boolean isFinished = false;
         boolean isRunning = false;
         int nullDriverStateCount = 0;
@@ -191,45 +182,74 @@ public class SparkStandAloneClusterTaskProcessor extends AbstractTaskProcessor {
 
         while (!isFinished) {
             sleep(sparkJobStatusCheckIntervalMs);
-            status =
-                    buildSparkRestClientApi(severUrl)
-                            .getStatus(createResponse.getSubmissionId());
-            logger.info("Spark job {} status {} {}", status.getSubmissionId(), status.getDriverState(),status.getMessage());
+            SparkRestClientApi sparkRestClientApi = buildSparkRestClientApi(serverUrl);
 
-            if (!isRunning && "RUNNING".equals(status.getDriverState())) {
+            statusResponse = sparkRestClientApi.getStatus(createResponse.getSubmissionId());
+
+            status = ApplicationStatus.nullSafeValueOf(statusResponse.getDriverState());
+
+            logger.info("Spark job {} status {} {}", statusResponse.getSubmissionId(), statusResponse.getDriverState(),statusResponse.getMessage());
+
+            if (!isRunning && ApplicationStatus.RUNNING.equals(status)) {
                 isRunning = true;
-                logger.info("Spark job {} reached RUNNING state", createResponse.getSubmissionId());
+                logger.info("Spark job {} reached {} state", createResponse.getSubmissionId(), statusResponse.getDriverState());
             }
 
-            if (isStatusFinal(status.getDriverState())) {
+            if (ApplicationStatus.isFinalStatus(status)) {
                 isFinished = true;
             } else if (!isRunning
                     && System.currentTimeMillis() - startTime > maxWaitToRunningStateTimeoutMs) {
-                throw new TaskFailedException(String.format(
-                        "Spark job did not reach RUNNING state within %d seconds. Last status: %s",
+                String errMsg = String.format(
+                        "Spark job did not reach %s state within %d seconds. Last status: %s",
+                        ApplicationStatus.RUNNING.name(),
                         TimeUnit.MILLISECONDS.toSeconds(maxWaitToRunningStateTimeoutMs),
-                        status.getDriverState()));
+                        statusResponse.getDriverState()
+                );
+                logger.warn(errMsg);
+
+                killSubmission(sparkRestClientApi,createResponse.getSubmissionId());
+                throw new TaskFailedException(errMsg);
+
             }
+
             // Spark master reports success=false with no driverState once the
             // driver record is gone; without this check the poll loop never ends
-            if (status.getDriverState() == null || "UNKNOWN".equals(status.getDriverState())) {
-                if (isRunning) {
-                    nullDriverStateCount++;
-                    if ("UNKNOWN".equals(status.getDriverState())
-                            || nullDriverStateCount >= DRIVER_STATE_NULL_LIMIT) {
-                        throw new TaskFailedException(String.format(
-                                "Spark job lost after RUNNING state (driverState=%s). Check cluster task information for submissionId=%s",
-                                status.getDriverState(), status.getSubmissionId()));
-                    }
+            if (isRunning && ApplicationStatus.UNKNOWN.equals(status)) {
+                if ( nullDriverStateCount >= DRIVER_STATE_NULL_LIMIT) {
+                    String errMsg = String.format(
+                            "Spark job lost after %s state (driverState=%s). Check cluster task information for submissionId=%s",
+                            ApplicationStatus.RUNNING.name(),
+                            statusResponse.getDriverState(),
+                            statusResponse.getSubmissionId());
+
+                    killSubmission(sparkRestClientApi,createResponse.getSubmissionId());
+                    throw new TaskFailedException(errMsg);
                 }
+                nullDriverStateCount++;
             } else {
                 nullDriverStateCount = 0;
             }
         }
-        if (isStatusNegative(status.getDriverState()))
-            throw new TaskFailedException(String.format("Spark job state is %s. %s", status.getDriverState(), status.getMessage()));
+        if (ApplicationStatus.isNegativeStatus(status))
+            throw new TaskFailedException(String.format("Spark job state is %s. %s", statusResponse.getDriverState(), statusResponse.getMessage()));
     }
-    public String getMasterUrl(
+
+
+    private void killSubmission(
+            SparkRestClientApi sparkRestClientApi,
+            String submissionId){
+        try {
+
+            KillResponse killResponse =  sparkRestClientApi.killSubmission(submissionId);
+            logger.info(killResponse.getMessage());
+        } catch (Exception e) {
+            logger.warn("Failed to kill Spark submission {}", submissionId);
+            logger.debug(e.getMessage(),e);
+        }
+
+    }
+
+    private String getMasterUrl(
             ScheduledTaskDTO scheduledTaskDTO) throws TaskConfigurationException {
 
         String result =  scheduledTaskDTO.getTaskProcessorArgs().getOrDefault(CLUSTER_URL_KEY,"");

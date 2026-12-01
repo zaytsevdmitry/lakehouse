@@ -17,6 +17,7 @@
 package org.yarina.spark.kafka.catalog;
 
 import org.apache.kafka.clients.CommonClientConfigs;
+import org.yarina.client.api.constant.Types;
 import org.yarina.client.api.dto.configs.datasource.DataSourceDTO;
 import org.yarina.client.api.dto.configs.datasource.ServiceDTO;
 import org.yarina.security.SecretResolver;
@@ -151,13 +152,13 @@ public final class KafkaOptionsResolver {
         if (dataSource == null) {
             return;
         }
-        String dataSourceType = dataSource.getDataSourceType() == null
-                ? null : dataSource.getDataSourceType().name().toLowerCase(Locale.ROOT);
+        Types.DataSourceType dataSourceType = dataSource.getDataSourceType();
         String protocol = dataSource.getDatabaseProtocol() == null
                 ? null : dataSource.getDatabaseProtocol().name().toLowerCase(Locale.ROOT);
-        if (dataSourceType != null && !dataSourceType.contains("queue") && !dataSourceType.contains("kafka")) {
+        if (Types.DataSourceType.KAFKA != dataSourceType) {
             throw new IllegalArgumentException(
-                    "DataSourceDTO dataSourceType must be 'queue', got: " + dataSourceType);
+                    "DataSourceDTO dataSourceType must be '" + Types.DataSourceType.KAFKA
+                            + "', got: " + dataSourceType);
         }
         if (protocol != null && !protocol.contains("kafka")) {
             throw new IllegalArgumentException(

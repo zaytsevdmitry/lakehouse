@@ -26,6 +26,7 @@ import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.yarina.client.api.constant.Types;
 import org.yarina.client.api.dto.configs.datasource.DataSourceDTO;
 import org.yarina.client.api.dto.configs.datasource.ServiceDTO;
 import org.yarina.client.api.dto.configs.dataset.ColumnDTO;
@@ -98,6 +99,20 @@ class KafkaTableCatalogTest {
     }
 
     @Test
+    void datasetKeyIsCatalogTableAndTableNameIsKafkaTopic() throws Exception {
+        DataSetDTO source = dataSet();
+        source.setKeyName("orders_kafka");
+        source.setTableName("orders");
+        when(client.getDataSetDTO("orders_kafka")).thenReturn(source);
+
+        Table table = catalog.loadTable(Identifier.of(new String[0], "orders_kafka"));
+
+        verify(client).getDataSetDTO("orders_kafka");
+        assertEquals("orders_kafka", table.name());
+        assertEquals("orders", ((KafkaTable) table).topic());
+    }
+
+    @Test
     void cachesLoadedTableForTtl() throws Exception {
         Identifier ident = Identifier.of(new String[0], "orders");
 
@@ -158,6 +173,7 @@ class KafkaTableCatalogTest {
         service.setPort("9092");
         DataSourceDTO dataSource = new DataSourceDTO();
         dataSource.setKeyName("kafka_src");
+        dataSource.setDataSourceType(Types.DataSourceType.KAFKA);
         dataSource.setService(service);
         return dataSource;
     }

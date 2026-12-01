@@ -9,7 +9,7 @@ The service acts as a proxy between clients and Apache Spark clusters. It accept
 **Key features:**
 
 - REST API compatible with the Spark Standalone REST API format
-- PostgreSQL-backed task queue with `FOR UPDATE SKIP LOCKED` for multi-instance concurrency
+- PostgreSQL-backed task queue with `FOR UPDATE SKIP LOCKED` for multi-instance dispatch and `FOR UPDATE NOWAIT` row locks for safe concurrent kill
 - Single adapter selected at startup via configuration
 - Adapter pattern for cluster-specific operations (kill, status, clear)
 - External status model following the Spark REST API standard
@@ -59,10 +59,10 @@ Base path: `/v1/submissions`
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/create` | Submit a new Spark job (saves to DB, returns `WAITING`) |
-| `GET` | `/status/{submissionId}` | Get task status by proxy ID (returns cluster status if submitted) |
-| `POST` | `/kill/{submissionId}` | Kill a specific submission |
-| `POST` | `/killall` | Kill all queued/claimed submissions |
-| `POST` | `/clear` | Clear all completed submissions |
+| `GET` | `/status/{submissionId}` | Get the last stored status by proxy ID (no cluster call) |
+| `POST` | `/kill/{submissionId}` | Cancel one submission; see [Kill and clear semantics](#kill-and-clear-semantics) |
+| `POST` | `/killall` | Kill every submission in a non-final status |
+| `POST` | `/clear` | Delete terminal submissions older than the retention period; requires `<domain>:CONTROL` |
 
 ### ID Model
 
@@ -104,25 +104,80 @@ The client always works with the proxy `submissionId`. The real Spark submission
 
 ### GET /status/{submissionId}
 
-If the task is still in queue (WAITING/SUBMITTED), returns `WAITING`. Once the task is in the cluster (FINISHED/FAILED), queries the cluster directly for the actual status.
+`getStatus()` reads the stored row from `spark_submissions`; it does not call the cluster. `driverState` contains the last known external status, and `message` contains the original Spark submission ID and the stored message.
 
 ```json
 // While in queue
 {
   "action": "StatusResponse",
-  "message": "WAITING",
+  "message": "Original submissionId: null, submission message: WAITING",
   "submissionId": "42",
-  "success": true
+  "success": true,
+  "driverState": "WAITING"
 }
 
-// After cluster reports status
+// After the status scheduler has polled the cluster
 {
   "action": "StatusResponse",
-  "message": "RUNNING",
+  "message": "Original submissionId: driver-20240101120000-0001, submission message: RUNNING",
   "submissionId": "42",
-  "success": true
+  "success": true,
+  "driverState": "RUNNING"
 }
 ```
+
+If the row does not exist, the response has `message="NOT_FOUND"`, `success=false` and `driverState="UNKNOWN"`.
+
+### Error responses
+
+`GlobalExceptionHandler` maps exceptions to a `SubmissionResponse` with `action="ErrorResponse"` and `success=false`:
+
+| Exception | HTTP status | Message |
+|---|---|---|
+| `ForbiddenException` | `403` | The exception message (for example, a missing `CONTROL` role). |
+| `IllegalArgumentException` | `400` | The exception message (for example, an invalid status filter). |
+| Any other exception | `500` | `Internal error: <message>` |
+
+The generic 500 message is in English and includes the exception message; the full stack trace is written to the service log.
+
+## Kill and clear semantics
+
+### POST /kill/{submissionId}
+
+Kill runs in one transaction and first locks the row with `SELECT ... FOR UPDATE NOWAIT` (`findByIdLockNoWait`). The outcome depends on the current status:
+
+| Current state | Action | Response |
+|---|---|---|
+| Row does not exist | — | `success=false`, `message="NOT_FOUND"` |
+| Row is locked by another transaction | — | `success=false`, `message="Submission is already being processed by another process"` (HTTP `200`) |
+| `WAITING` | Status becomes `KILLED`, message `Killed while waiting in queue`. No cluster call. | `success=true`, `message="KILLED"` |
+| `FINISHED`, `KILLED`, `FAILED`, `ERROR` | No change. | `success=false`, `message="Submission is already in final status: <STATUS>"` |
+| Non-final but `submissionId` is `null` | No change. | `success=false`, `message="Submission has no external submissionId, cannot kill"` |
+| `SUBMITTED`, `RUNNING`, `UNKNOWN` with a real `submissionId` | Calls `adapter.killSubmission(submissionId)`. On success the status becomes `KILLED` with message `Killed in Spark`. | `success=true`, `message="KILLED"` |
+| Adapter reports failure | Transaction is marked rollback-only; the row is unchanged. | `success=false`, `message="Failed to kill submission: <adapter message>"` |
+| Adapter throws | Transaction is rolled back and the exception is propagated. | HTTP `500` with `Internal error: <message>` |
+
+Kill **does not delete** the row anymore. Cancelled and terminal records stay in `spark_submissions` until [cleanup](#3-cleanupscheduler--garbage-collection) removes them after the retention period. `WAITING` rows are no longer deleted either; they are marked `KILLED` so the history and the status API remain consistent.
+
+### POST /killall
+
+`killAll()` loads the IDs of every submission in a non-final status (`WAITING`, `SUBMITTED`, `RUNNING`, `UNKNOWN`; `ExternalStatus.NOT_FINAL_STATUSES`), ordered by `created_at`, and calls `kill(id)` for each.
+
+- The response is always `success=true` with `message="KILLED <n> tasks"`, where `<n>` is the number of **selected** rows, not the number of successful kills.
+- Individual failures are returned by `kill()` but not aggregated.
+- An exception thrown by `kill()` (for example, from the adapter) aborts the remaining loop and is handled as HTTP `500`.
+
+### POST /clear
+
+`clear()` is the same operation the cleanup scheduler runs. In one transaction it:
+
+1. claims up to `cleanup.batch-size` rows with a final status (`FINISHED`, `KILLED`, `FAILED`, `ERROR`) whose `updated_at` is older than `cleanup.retention-seconds`, using `FOR UPDATE SKIP LOCKED`;
+2. calls `adapter.clearCompleted(submissionId)` for each row;
+3. deletes only the rows the adapter reports as successfully cleared.
+
+Rows that fail to clear stay in place and are retried on the next cycle. The endpoint requires a `<domain>:CONTROL` authority; otherwise it returns HTTP `403`.
+
+The response has `action="clear"`, empty `message`/`submissionId`, and `success=true` when the transaction committed. Cleanup exceptions are caught and logged, so a failed run returns `success=false` with HTTP `200`.
 
 ## Status Model
 
@@ -131,20 +186,28 @@ If the task is still in queue (WAITING/SUBMITTED), returns `WAITING`. Once the t
 | Status | Description |
 |--------|-------------|
 | `WAITING` | Application registered on Master but waiting for resources (workers/cores), or scheduler hasn't reached it yet, or is currently processing it |
+| `SUBMITTED` | `spark-submit` accepted the application; it is not running yet |
 | `RUNNING` | Application is running and actively executing tasks |
 | `FINISHED` | Application completed successfully |
 | `FAILED` | Application failed |
 | `KILLED` | Application was forcibly stopped |
 | `UNKNOWN` | Application state is unknown |
+| `ERROR` | Proxy-side terminal failure (for example, `spark-submit` failed). Not part of the Spark REST API standard. |
+
+Terminal statuses are `FINISHED`, `KILLED`, `FAILED` and `ERROR` (`ExternalStatus.isFinalStatus`). Everything else (`WAITING`, `SUBMITTED`, `RUNNING`, `UNKNOWN`) is non-final and is eligible for `/killall` and status inspection.
 
 ### Internal statuses (database / scheduler)
 
 | Status | Description |
 |--------|-------------|
 | `WAITING` | Task is in queue, not yet claimed by scheduler |
-| `SUBMITTED` | `spark-submit` completed successfully (exit code 0) |
+| `SUBMITTED` | `spark-submit` completed successfully (exit code 0); the job is registered or running in the cluster |
+| `RUNNING` | Cluster reports the application as running |
 | `FINISHED` | Cluster reports success |
+| `KILLED` | Cancelled via `/kill`, `/killall`, or reported as `KILLED` by the cluster |
 | `FAILED` | `spark-submit` failed or cluster reports failure |
+| `ERROR` | `spark-submit` failed at the proxy level or the submission could not be created |
+| `UNKNOWN` | The cluster response could not be mapped; also set when status inspection throws |
 
 ### Internal → External mapping
 
@@ -152,8 +215,14 @@ If the task is still in queue (WAITING/SUBMITTED), returns `WAITING`. Once the t
 |----------|----------|
 | `WAITING` | `WAITING` |
 | `SUBMITTED` | `SUBMITTED` |
+| `RUNNING` | `RUNNING` |
 | `FINISHED` | `FINISHED` |
 | `FAILED` | `FAILED` |
+| `KILLED` | `KILLED` |
+| `ERROR` | `ERROR` |
+| `UNKNOWN` | `UNKNOWN` |
+
+`ExternalStatus.fromInternal()` is an identity mapping with a fallback to `UNKNOWN` for a null or unknown value.
 
 ### Cluster-specific status mapping
 
@@ -161,7 +230,7 @@ If the task is still in queue (WAITING/SUBMITTED), returns `WAITING`. Once the t
 
 | Pod Phase | External |
 |-----------|----------|
-| `Pending` | `WAITING` |
+| `Pending` | `SUBMITTED` |
 | `Running` | `RUNNING` |
 | `Succeeded` | `FINISHED` |
 | `Failed` | `FAILED` |
@@ -170,13 +239,22 @@ If the task is still in queue (WAITING/SUBMITTED), returns `WAITING`. Once the t
 
 | YARN State | External |
 |------------|----------|
-| `NEW`, `NEW_SAVING`, `SUBMITTED`, `ACCEPTED` | `WAITING` |
+| `NEW`, `NEW_SAVING`, `SUBMITTED`, `ACCEPTED` | `SUBMITTED` |
 | `RUNNING` | `RUNNING` |
 | `FINISHED` | `FINISHED` |
 | `FAILED` | `FAILED` |
 | `KILLED` | `KILLED` |
 
-**Standalone** — mapped via `fromStandaloneState()` (driver state from Spark Master REST API).
+**Standalone** — mapped via `fromStandaloneState()` (driver state from Spark Master REST API):
+
+| Driver state | External |
+|--------------|----------|
+| `SUBMITTED`, `RELAUNCHING` | `SUBMITTED` |
+| `RUNNING` | `RUNNING` |
+| `FINISHED` | `FINISHED` |
+| `FAILED`, `ERROR` | `FAILED` |
+| `KILLED` | `KILLED` |
+| anything else | `UNKNOWN` |
 
 ## Adapter Selection
 
@@ -203,12 +281,23 @@ The adapter is selected at startup via `yarina.task.proxy4spark.adapter`:
 ```java
 public interface SparkAdapter {
     String createSubmission(CreateSubmissionRequest request) throws CreateErrorException;
-    CreateSubmissionResponse killSubmission(String submissionId);
-    CreateSubmissionResponse killAllSubmissions();
+    SubmissionResponse killSubmission(String submissionId);
     SubmissionStatusResponse getSubmissionStatus(String submissionId);
-    CreateSubmissionResponse clearCompleted();
+    SubmissionResponse clearCompleted(String submissionId);
+    default void postClear() {}
 }
 ```
+
+Adapters no longer implement bulk kill. `SparkProxyService.killAll()` selects the non-final IDs and calls `kill(id)` for each, so each adapter only needs single-submission `killSubmission`. `postClear()` is a default no-op hook (Standalone posts to the real `/v1/submissions/clear`); the current `clear()` path does not call it.
+
+Adapter-specific kill and clear behaviour:
+
+| Adapter | `killSubmission` | `clearCompleted` |
+|---|---|---|
+| Standalone | `POST /v1/submissions/kill/{submissionId}`; network/API error → `success=false`. | Inherited default: immediately returns `success=true`. |
+| YARN | Looks up the application, then `DELETE /ws/v1/cluster/apps/{id}`; missing application or error → `success=false`. | Inherited default: `success=true`. |
+| Kubernetes | Finds the driver pod by submission ID and deletes it; if the pod is already gone → `success=true`; API error → `success=false`. | Delegates to `killSubmission`, so a missing pod is also treated as success. |
+| Mesos | Not implemented → `success=false`. | Inherited default: `success=true`. |
 
 All adapters extend `SparkAdapterBase`, which provides:
 - `defaultCreateSubmission(request)` — builds a `SparkLauncher`, calls `launch()`, reads stdout/stderr in parallel threads, waits for process with timeout, parses submissionId via adapter-specific `extractSubmissionId(output)`
@@ -267,19 +356,23 @@ Polls PostgreSQL every N ms (`yarina.task.proxy4spark.inspection.poll-interval-m
 4. Updates the task status in the DB: `repository.updateStatus(id, newStatus, message)`
 5. On error (exception): sets status to `UNKNOWN`
 
-This keeps the DB in sync with the actual cluster state for SUBMITTED/RUNNING tasks.
+This keeps the DB in sync with the actual cluster state for all non-final tasks.
 
 ### 3. CleanupScheduler — Garbage Collection
 
-Polls PostgreSQL every N ms (`yarina.task.proxy4spark.cleanup.poll-interval-ms`, default `60000`):
+Polls PostgreSQL every N ms (`yarina.task.proxy4spark.cleanup.poll-interval-ms`, default `60000`). Each run calls `SparkProxyService.clear()` — the same method behind `POST /clear` — and logs the returned `success` flag. The scheduler no longer contains its own claim/delete logic.
 
-1. `claimForCleanup(batchSize, retentionSeconds)` — SELECT terminal tasks (`FINISHED`, `KILLED`, `FAILED`, `ERROR`) whose `updated_at` is older than `retentionSeconds`, with `FOR UPDATE SKIP LOCKED`
+`clear()` runs in one transaction:
+
+1. `claimForCleanup(batchSize, retentionSeconds, ExternalStatus.FINAL_STATUS_NAMES)` — SELECT terminal tasks (`FINISHED`, `KILLED`, `FAILED`, `ERROR`) whose `updated_at` is older than `retentionSeconds`, with `FOR UPDATE SKIP LOCKED`, limited to `batchSize`
 2. For each row: calls `adapter.clearCompleted(submissionId)`:
-   - **Standalone / YARN / Mesos**: stub — returns success immediately (no cluster-side API per submission)
-   - **Kubernetes**: finds the driver pod via `readNamespacedPod`, deletes it via `deleteNamespacedPod`; if pod not found, logs WARN but returns success
-3. On success: adds ID to the delete list
-4. On failure: skips the row (will retry on next cycle)
-5. `repository.deleteAllIds(toDelete)` — bulk DELETE remaining records
+   - **Standalone / YARN / Mesos**: inherited default — returns success immediately (no per-submission cluster API)
+   - **Kubernetes**: delegates to `killSubmission`, which finds the driver pod by submission ID and deletes it; if the pod is already gone, it returns success
+3. On success: adds the ID to the delete list
+4. On failure or exception: logs WARN and leaves the row for the next cycle
+5. `repository.deleteAllIds(toDelete)` — bulk DELETE of the successfully cleared records
+
+`batchSize` and `retentionSeconds` come from the `cleanup` block below and are shared by the scheduler and `POST /clear`. Cleanup never touches non-final submissions; use `/killall` for those. Exceptions are caught inside `clear()` (logged as `CleanupScheduler processBatch error`), so the scheduler keeps running and the batch is retried.
 
 Configuration (`application.yml`):
 ```yaml
@@ -292,6 +385,13 @@ yarina:
         batch-size: 50
         retention-seconds: 3600  # only clean records older than 1h
 ```
+
+### Concurrency, locking and persistence context
+
+- `SubmissionScheduler`, `ClusterStatusScheduler` and `CleanupScheduler` claim rows with `FOR UPDATE SKIP LOCKED`, so multiple service instances can poll concurrently without processing the same row.
+- `POST /kill` locks exactly one row with `SELECT ... FOR UPDATE NOWAIT` (`findByIdLockNoWait`). If another transaction already holds the lock, PostgreSQL raises a lock error, Spring translates it to `CannotAcquireLockException`, and the service returns HTTP `200` with `success=false` and a "being processed" message instead of waiting.
+- `POST /killall` loads the IDs of non-final rows through `findIdsByStatusIn(ExternalStatus.NOT_FINAL_STATUSES)`; it does not lock the whole set, every `kill()` takes its own row lock.
+- Repository bulk updates and deletes use `@Modifying(clearAutomatically = true, flushAutomatically = true)`. They flush pending changes before the statement and clear the persistence context afterwards, so later reads in the same transaction do not return stale `SparkSubmission` entities.
 
 ## Metrics
 

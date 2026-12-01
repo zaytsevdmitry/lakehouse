@@ -70,10 +70,15 @@ KafkaCatalogConfig.setConfigRestClientApi(configRestClientApi);
 
 Для таблицы `mykafka.orders`:
 
-1. `ConfigRestClientApi.getDataSetDTO("orders")` должен вернуть `DataSetDTO`.
-   - `keyName` обычно совпадает с именем топика.
+1. `ConfigRestClientApi.getDataSetDTO("orders")` должен вернуть `DataSetDTO`. Имя таблицы — это
+   **`keyName` датасета**, а не его `tableName`.
+   - `keyName` — ключ метаданных и имя таблицы каталога. Он может отличаться от `tableName`, когда
+     Kafka-источник и другой датасет имеют одинаковое физическое имя таблицы.
+   - `tableName` (если задан) — **физический топик Kafka**, который читает эта таблица; если поле
+     пустое, каталог использует имя таблицы.
    - `columnSchema` задаёт схему Spark; заполняйте `ColumnDTO.order`, чтобы зафиксировать порядок колонок.
-   - `dataSourceKeyName` ссылается на источник данных Kafka.
+   - `dataSourceKeyName` ссылается на `DataSourceDTO` с `dataSourceType = kafka`; другие типы
+     отклоняются с `IllegalArgumentException`.
    - `properties` могут содержать дополнительные опции, например `key.column` или настройки Kafka-клиента.
 2. `ConfigRestClientApi.getDataSourceDTO(dataSourceKeyName)` должен вернуть `DataSourceDTO`.
    - `databaseProtocol` по возможности должен быть `kafka`.

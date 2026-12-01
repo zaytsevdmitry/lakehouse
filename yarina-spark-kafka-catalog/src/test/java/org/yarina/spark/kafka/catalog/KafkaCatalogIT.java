@@ -115,6 +115,9 @@ class KafkaCatalogIT {
 
         ConfigRestClientApi client = mock(ConfigRestClientApi.class);
         when(client.getDataSetDTO(SOURCE_TOPIC)).thenReturn(dataSet(SOURCE_TOPIC));
+        DataSetDTO alias = dataSet("orders_alias");
+        alias.setTableName(SOURCE_TOPIC);
+        when(client.getDataSetDTO("orders_alias")).thenReturn(alias);
         when(client.getDataSetDTO(SINK_TOPIC)).thenReturn(dataSet(SINK_TOPIC));
         when(client.getDataSetDTO(INSERT_TOPIC)).thenReturn(dataSet(INSERT_TOPIC));
         when(client.getDataSetDTO(TIME_TOPIC)).thenReturn(dataSet(TIME_TOPIC));
@@ -294,6 +297,13 @@ class KafkaCatalogIT {
     }
 
     @Test
+    void datasetKeyNameIsTableAndTableNameIsPhysicalTopic() {
+        Dataset<Row> batch = spark.read().table("mykafka.orders_alias");
+        assertEquals(6, batch.count());
+        assertEquals(Set.of("user-0", "user-1", "user-2", "user-3", "user-4", "user-5"), uids(batch));
+    }
+
+    @Test
     void writeToTopicSendsKeyAndValue() throws Exception {
         StructType schema = new StructType(new StructField[]{
                 new StructField("uid", DataTypes.StringType, false, Metadata.empty()),
@@ -409,6 +419,7 @@ class KafkaCatalogIT {
         service.setPort(bootstrapServers.substring(bootstrapServers.lastIndexOf(':') + 1));
         DataSourceDTO dataSource = new DataSourceDTO();
         dataSource.setKeyName("kafka_src");
+        dataSource.setDataSourceType(org.yarina.client.api.constant.Types.DataSourceType.KAFKA);
         dataSource.setService(service);
         return dataSource;
     }

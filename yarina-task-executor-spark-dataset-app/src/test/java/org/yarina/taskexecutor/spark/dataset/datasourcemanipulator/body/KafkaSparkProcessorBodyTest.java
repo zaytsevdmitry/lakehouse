@@ -131,6 +131,21 @@ class KafkaSparkProcessorBodyTest {
     }
 
     @Test
+    void catalogTableUsesDatasetKeyNameWhileTopicComesFromTableName() throws Exception {
+        // Mirrors the demo config: keyName=metric_status_kafka, tableName=metric_status.
+        DataSetDTO orders = dataSet("orders_kafka", CATALOG);
+        orders.setTableName("orders");
+        SourceConfDTO conf = sourceConf(TARGET, List.of("orders_kafka"), List.of(orders));
+
+        KafkaSparkProcessorBodyAbstract.KafkaSource source =
+                body(mock(ConfigRestClientApi.class)).resolveKafkaSources(conf, task(Map.of()))
+                        .sources().get(0);
+
+        assertEquals(CATALOG + ".orders_kafka", source.sourceTable());
+        assertEquals("orders", source.dataSet().getTableName());
+    }
+
+    @Test
     void kafkaCatalogNameIsKafkaDataSourceKeyName() throws Exception {
         DataSourceDTO kafka = kafkaDataSource(CATALOG);
         DataSourceDTO iceberg = new DataSourceDTO();
