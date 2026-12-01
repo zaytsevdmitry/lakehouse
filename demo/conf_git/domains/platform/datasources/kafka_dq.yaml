@@ -1,0 +1,10 @@
+kind: DataSource
+keyName: kafka_dq
+description: Kafka for DQ metrics
+dataSourceType: kafka
+databaseProtocol:
+service:
+  host: "broker"
+  port: "9092"
+
+  # опционально: security.protocol, sasl.*, secretProvider/secret-key — как в README каталога

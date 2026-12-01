@@ -1,0 +1,57 @@
+kind: DataSet
+keyName: metric_status
+dataSourceKeyName: yarinastorage
+databaseSchemaName: data_quality
+tableName: metric_status
+description: DQ metric status history (append/MERGE by metricId+currentDateTime)
+scripts:
+  - key: metric_status.sql
+columnSchema:
+  - name: metric_id
+    dataType: bigint
+    nullable: false
+    order: 0
+  - name: catalog_name
+    dataType: string
+    nullable: true
+    order: 1
+  - name: database_schema_name
+    dataType: string
+    nullable: true
+    order: 2
+  - name: table_name
+    dataType: string
+    nullable: true
+    order: 3
+  - name: current_datetime
+    dataType: timestamp
+    nullable: false
+    order: 4
+  - name: target_datetime
+    dataType: timestamp
+    nullable: true
+    order: 5
+  - name: interval_start_datetime
+    dataType: timestamp
+    nullable: true
+    order: 6
+  - name: interval_end_datetime
+    dataType: timestamp
+    nullable: true
+    order: 7
+  - name: status
+    dataType: string
+    nullable: false
+    order: 8
+  - name: metric_key_name
+    dataType: string
+    nullable: true
+    order: 9
+sources:
+  metric_status_kafka: {}
+constraints:
+  metric_dq_status_pk:
+    type: primary
+    columns: metric_id,current_datetime
+    constraintLevelCheck: dataQuality
+properties: {}

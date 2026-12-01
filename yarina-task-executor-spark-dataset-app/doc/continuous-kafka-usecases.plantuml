@@ -1,0 +1,74 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+
+actor "Scheduler\n(Spark task)" as Scheduler
+actor "Spark Structured\nStreaming" as Spark
+actor "Watchdog thread\ninside run()" as Watchdog
+
+rectangle "ContinuousKafkaSparkTaskProcessorBody" as Body {
+  usecase "Resolve target and Kafka sources\nfrom SourceConfDTO" as UC_RESOLVE
+  usecase "Inject ConfigRestClientApi\ninto the Kafka catalog" as UC_CATALOG
+  usecase "readStream().table(kafka.KEY_NAME)\nfor every source" as UC_READ
+  usecase "unionByName with source marker\n__yarina_kafka_source_key" as UC_UNION
+  usecase "Limit batch size\nmaxOffsetsPerTrigger / maxBytesPerTrigger" as UC_LIMIT
+  usecase "Skip empty batches\n(counter is not incremented)" as UC_EMPTY
+  usecase "Split batch into global_temp views\nper topic" as UC_VIEW
+  usecase "MERGE into Iceberg\nvia getMergeDML()" as UC_MERGE
+  usecase "Limit successful MERGEs\nmaxIterations per run" as UC_MAX
+  usecase "Stop the query on timeout\nwatchdogTimeoutMs" as UC_TIMEOUT
+  usecase "Commit offsets only through\nSpark checkpoint" as UC_COMMIT
+  usecase "Resume from committed offsets\nafter restart" as UC_RESUME
+  usecase "Idempotent batch replay\n(PRIMARY / UNIQUE)" as UC_IDEMP
+}
+
+component "ConfigRestClientApi\n+ SecretResolver" as Config
+component "Kafka catalog\nyarina-spark-kafka-catalog" as Catalog
+queue "Kafka topic" as Kafka
+database "Iceberg target table" as Iceberg
+database "Spark checkpoint\ncommits / offsets" as Checkpoint
+
+Scheduler --> UC_RESOLVE : run(ScheduledTaskDTO)
+Scheduler --> UC_MAX
+Scheduler --> UC_TIMEOUT
+
+UC_RESOLVE ..> UC_CATALOG : <<include>>
+UC_CATALOG ..> Config
+UC_CATALOG ..> Catalog
+UC_CATALOG ..> UC_READ : <<include>>
+UC_READ ..> Catalog : readStream().table()
+Catalog ..> Kafka : offset boundaries / read
+UC_READ ..> UC_UNION : <<include>>
+UC_UNION ..> UC_LIMIT : <<include>>
+UC_LIMIT ..> UC_EMPTY : <<include>>
+UC_EMPTY ..> UC_VIEW : <<include>>
+UC_VIEW ..> UC_MERGE : <<include>>
+UC_MERGE ..> Iceberg : MERGE
+
+Spark --> UC_LIMIT : foreachBatch(batchDF, batchId)
+Spark --> UC_MERGE
+Spark --> UC_COMMIT
+Watchdog --> UC_MAX : processedBatches >= maxIterations
+Watchdog --> UC_TIMEOUT : deadline expired
+
+UC_MERGE ..> UC_IDEMP : <<extend>>
+UC_IDEMP ..> Checkpoint : replay of the same batchId
+UC_COMMIT ..> Checkpoint : commits/N
+UC_RESUME ..> Checkpoint : last committed batch
+UC_RESUME ..> UC_READ : continue after restart
+
+note right of UC_IDEMP
+  ON t.pk = q.pk AND ...
+  A replayed batch updates rows
+  instead of creating duplicates.
+end note
+
+note bottom of Body
+  Body constraints:
+  - never calls spark.stop();
+  - no KafkaConsumer.commitSync/commitAsync;
+  - triggerInterval sets ProcessingTime, not Trigger.Once();
+  - one checkpoint serves all target topics.
+end note
+@enduml

@@ -130,21 +130,6 @@ public class DataSourceService {
         return dataSourceRepository.findAll().stream().map(this::mapDataSourceToDTO).toList();
     }
 
-    private void saveProperties(
-            DataSource dataSource,
-            Map<String,String> newProperties){
-
-        new KeyValueEntityMerger(
-                new DataSourcePropertyKeyValueEntitySpecifier(dataSourcePropertyRepository,dataSource))
-                .mergeAbstractKeyValues(dataSourcePropertyRepository
-                        .findByDataSourceKeyName(dataSource.getKeyName())
-                        .stream()
-                        .map(dataSourceProperty -> (KeyValueAbstract) dataSourceProperty )
-                        .toList(),
-                        newProperties);
-
-    }
-
 
     private void saveSvcProperty(
             DataSourceSvcItem dataSourceSvcItem,

@@ -27,8 +27,6 @@ public interface SparkAdapter {
 
     SubmissionResponse killSubmission(String submissionId);
 
-    SubmissionResponse killAllSubmissions();
-
     SubmissionStatusResponse getSubmissionStatus(String submissionId);
 
     SubmissionResponse clearCompleted(String submissionId);

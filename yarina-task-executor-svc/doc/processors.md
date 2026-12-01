@@ -48,17 +48,27 @@ SparkStandAloneClusterTaskProcessor
   (with `SparkRestDeployFactory` for URL building); it was later inlined into
   [SparkStandAloneClusterTaskProcessor.java](../src/main/java/org/yarina/taskexecutor/processor/spark/SparkStandAloneClusterTaskProcessor.java)
 - the cluster endpoint is taken from the `deploy.clusterUrl` argument of `taskProcessorArgs`
-  (`getMasterUrl()`); it already contains the full REST path, e.g. `http://host:port/v1/submissions`,
-  and is used as the base URI for `SparkRestClientApi` (`buildSparkRestClientApi(baseURI)` on `RestClient`)
+  (the private `getMasterUrl()` helper, which rejects an empty value); it already contains the
+  full REST path, e.g. `http://host:port/v1/submissions`, and is used as the base URI for
+  `SparkRestClientApi` (`buildSparkRestClientApi(baseURI)` on `RestClient`)
 - the driver app is parameterized by the keys `deploy.mainClass` and `deploy.appResource`
   (resolved in priority: taskProcessorArgs → datasource service.properties, via `Coalesce.apply`)
 - `deploy(...)` sends POST `/v1/submissions/create`, waits for the transition to `RUNNING`
-  (timeout `maxWaitToRunningStateTimeoutMs`, default 120000 ms), polls the status every
-  `sparkJobStatusCheckIntervalMs` (default 3000 ms) until a final status
-  (`FINISHED`/`KILLED`/`FAILED`/`ERROR`) is reached, and fails on negative statuses
-  (`KILLED`, `FAILED`, `ERROR`)
-- exhaustion of the `DRIVER_STATE_NULL_LIMIT` (30) polls with `driverState` null/`UNKNOWN` after `RUNNING`
-  aborts the task if the driver record disappeared from the master
+  (timeout `maxWaitToRunningStateTimeoutMs`, default 120000 ms), and polls the status every
+  `sparkJobStatusCheckIntervalMs` (default 10000 ms) until a final status is reached
+- statuses are parsed into the `ApplicationStatus` enum with `nullSafeValueOf` (a missing or
+  unknown `driverState` becomes `UNKNOWN`); `isFinalStatus` covers
+  `FINISHED`/`KILLED`/`FAILED`/`ERROR`, while `isNegativeStatus` covers
+  `KILLED`/`FAILED`/`ERROR`; after a final negative status the task fails with the
+  master's message
+- if `RUNNING` is not reached within `maxWaitToRunningStateTimeoutMs`, the processor cancels
+  the submission through `POST /kill/{submissionId}` (`killSubmission`) and fails with the
+  last observed status
+- after `RUNNING`, the master may report `success=false` with no `driverState` once the
+  driver record is gone; `DRIVER_STATE_NULL_LIMIT` (30) consecutive `UNKNOWN`/null polls
+  trigger the same cancellation and fail the task with the `submissionId` for investigation
+- a kill failure is logged (`Failed to kill Spark submission <id>`) and never masks the
+  original error
 
 They know nothing about the task logic. Responsibility — parsing the configuration to parameterize the spark-driver in a specific cluster.
 They do not work with local driver launch, since this would heavily burden the service itself and blur the boundaries of its responsibility.
@@ -161,3 +171,14 @@ They only know which template to extract, build a unique jinja context, and pass
 
 [SparkTaskProcessorDQBody.java](../../yarina-task-executor-spark-dq-app/src/main/java/org/yarina/taskexecutor/spark/dq/service/SparkTaskProcessorDQBody.java)
 is compatible only with [SparkStandAloneClusterTaskProcessor.java](../src/main/java/org/yarina/taskexecutor/processor/spark/SparkStandAloneClusterTaskProcessor.java).
+The module, dataset/`constraintLevelCheck` configuration, test sets, thresholds and Kafka
+outputs are documented in the
+[Spark DQ module guide](../../yarina-task-executor-spark-dq-app/doc/README.md).
+
+Kafka-source Spark bodies (`continuousKafkaSparkTaskProcessorBody` and
+`timeBasedKafkaSparkTaskProcessorBody`) read topics through the
+[`yarina-spark-kafka-catalog`](../../yarina-spark-kafka-catalog/doc/README.md). They use the same
+`ScheduledTaskDTO` contract but additionally depend on a stable checkpoint, a target primary/unique
+key and an interval supplied by the scheduler. See the
+[Kafka processor bodies guide](../../yarina-task-executor-spark-dataset-app/doc/kafka-processor-bodies.md)
+for arguments, broker-timestamp semantics, checkpoint/idempotency rules and test commands.

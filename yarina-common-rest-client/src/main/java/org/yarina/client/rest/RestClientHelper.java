@@ -95,6 +95,13 @@ public class RestClientHelper {
                 .body(response);
     }
 
+    public <T> T postDTO(String urn, Class<T> response) {
+        return restClient.post()
+                .uri(urn)
+                .retrieve()
+                .body(response);
+    }
+
     public int deleteDtoByName(String id, String urn) {
         return restClient
                 .delete()

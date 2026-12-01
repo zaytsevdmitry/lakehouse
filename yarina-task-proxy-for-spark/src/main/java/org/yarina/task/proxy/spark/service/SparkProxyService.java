@@ -16,6 +16,8 @@
  */
 package org.yarina.task.proxy.spark.service;
 
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.transaction.TransactionStatus;
 import tools.jackson.databind.ObjectMapper;
 import org.hibernate.query.TypedParameterValue;
 import org.hibernate.type.StandardBasicTypes;
@@ -56,13 +58,17 @@ public class SparkProxyService {
     private final SparkSubmissionRepository repository;
     private final SparkAdapter adapter;
     private final TransactionTemplate transactionTemplate;
-
+    private final int batchSize;
+    private final long retentionSeconds;
     public SparkProxyService(SparkSubmissionRepository repository,
-                             SparkAdapter adapter,
-                              TransactionTemplate transactionTemplate) {
+            SparkAdapter adapter,
+            TransactionTemplate transactionTemplate,
+            ProxyConfig config) {
         this.repository = repository;
         this.adapter = adapter;
         this.transactionTemplate = transactionTemplate;
+        this.batchSize = config.getCleanup().getBatchSize();
+        this.retentionSeconds = config.getCleanup().getRetentionSeconds();
     }
 
     public SubmissionResponse create(CreateSubmissionRequest request) {
@@ -205,98 +211,152 @@ public class SparkProxyService {
     }
 
     public SubmissionResponse kill(Long id) {
-        SparkSubmission submission = repository.findById(id).orElse(null);
-        if (submission == null) {
-            return new SubmissionResponse
-                    ("KillResponse",
-                            "NOT_FOUND",
-                            null,
-                            String.valueOf(id), false);
+        try {
+            return transactionTemplate.execute(txStatus -> doKill(id, txStatus));
+        } catch (CannotAcquireLockException e) {
+            log.warn("Kill rejected, submission id={} is locked by another process", id);
+            return new SubmissionResponse(
+                    "KillResponse",
+                    "Submission is already being processed by another process",
+                    null,
+                    String.valueOf(id),
+                    false);
         }
-
-        String realSubmissionId = submission.getSubmissionId();
-
-        if (realSubmissionId == null) {
-            repository.delete(submission);
-            log.info("Deleted queued task id={}", id);
-            return new SubmissionResponse("KillResponse", ExternalStatus.KILLED.name(), null, String.valueOf(id), true);
-        }
-
-        SubmissionResponse result = adapter.killSubmission(realSubmissionId);
-        if (Boolean.TRUE.equals(result.success())) {
-            repository.delete(submission);
-            log.info("Killed and deleted submission id={}, submissionId={}", id, realSubmissionId);
-        }
-        return result;
     }
 
-    public SubmissionResponse killAll() {
-        int deletedQueued = 0;
+    private SubmissionResponse doKill(Long id, TransactionStatus txStatus) {
+        // Lock nowait
+        Optional<SparkSubmission> locked = repository.findByIdLockNoWait(id);
+        if (locked.isEmpty()) {
+            return new SubmissionResponse(
+                    "KillResponse", "NOT_FOUND", null, String.valueOf(id), false);
+        }
+        SparkSubmission submission = locked.get();
+        ExternalStatus status = submission.getStatus();
 
-        for (SparkSubmission sub : repository.findByStatus(ExternalStatus.WAITING)) {
-            repository.delete(sub);
-            deletedQueued++;
+        // 2. WAITING — just update status to KILLED, not running yet
+        if (status == ExternalStatus.WAITING) {
+            submission.setStatus(ExternalStatus.KILLED);
+            submission.setMessage("Killed while waiting in queue");
+            submission.setUpdatedAt(Instant.now());
+            log.info("Killed queued task id={}", id);
+            return new SubmissionResponse(
+                    "KillResponse", ExternalStatus.KILLED.name(), null, String.valueOf(id), true);
         }
 
-        log.warn("Deleted {} queued tasks", deletedQueued);
+        // 3. Already finished — do nothing
+        if (status != null && ExternalStatus.isFinalStatus(status)) {
+            log.info("Kill skipped, submission id={} already in final status {}", id, status);
+            return new SubmissionResponse(
+                    "KillResponse",
+                    "Submission is already in final status: " + status.name(),
+                    null,
+                    String.valueOf(id),
+                    false);
+        }
+
+        // 4. We have some work now
+        String realSubmissionId = submission.getSubmissionId();
+
+        // last check
+        if (realSubmissionId == null) {
+            log.warn("Submission id={} has status {} but no submissionId", id, status);
+            return new SubmissionResponse(
+                    "KillResponse",
+                    "Submission has no external submissionId, cannot kill",
+                    null,
+                    String.valueOf(id),
+                    false);
+        }
+
+        SubmissionResponse result;
+        try {
+            result = adapter.killSubmission(realSubmissionId);
+        } catch (Exception e) {
+            log.warn("adapter.killSubmission failed for id={}, submissionId={}: {}",
+                    id, realSubmissionId, e.getMessage());
+            throw e; // transactionTemplate rollback
+        }
+
+        if (!Boolean.TRUE.equals(result.success())) {
+            log.warn("Kill failed for id={}, submissionId={}: {}",
+                    id, realSubmissionId, result.message());
+            txStatus.setRollbackOnly();
+            return new SubmissionResponse(
+                    "KillResponse",
+                    "Failed to kill submission: " + result.message(),
+                    null,
+                    String.valueOf(id),
+                    false);
+        }
+
+        submission.setStatus(ExternalStatus.KILLED);
+        submission.setMessage("Killed in Spark");
+        submission.setUpdatedAt(Instant.now());
+        log.info("Killed submission id={}, submissionId={}", id, realSubmissionId);
+        return new SubmissionResponse(
+                "KillResponse", ExternalStatus.KILLED.name(), null, String.valueOf(id), true);
+    }
+    public SubmissionResponse killAll() {
+
+        List<Long> ids = repository.findIdsByStatusIn(ExternalStatus.NOT_FINAL_STATUSES);
+
+        for (Long id : ids) {
+            kill(id);
+        }
+
+        log.warn("Killed {}  tasks", ids.size());
         return new SubmissionResponse(
                 "KillAllResponse",
-                ExternalStatus.KILLED.name() + " " + deletedQueued + " queued tasks",
+                ExternalStatus.KILLED.name() + " " + ids.size() + " tasks",
                 null, null, true
         );
     }
 
     public SubmissionResponse clear() {
-        record ClearResult(List<Long> toDelete, int killed) {}
-
-        ClearResult result = transactionTemplate.execute(status -> {
-            List<Long> ids = new ArrayList<>();
-            int killCount = 0;
-            List<Object[]> rows = repository.claimAllTasks(10000);
-            for (Object[] row : rows) {
-                Long id = ((Number) row[0]).longValue();
-                String submissionId = (String) row[1];
-                String statusStr = (String) row[2];
-
-                if (submissionId == null) {
-                    ids.add(id);
-                    continue;
+        boolean success = false;
+        try {
+            transactionTemplate.executeWithoutResult(status -> {
+                List<Object[]> rows = repository.claimForCleanup(batchSize, retentionSeconds, ExternalStatus.FINAL_STATUS_NAMES);
+                if (rows.isEmpty()) {
+                    log.info("No submissions to clear");
                 }
+                else {
+                    List<Long> toDelete = new ArrayList<>();
 
-                boolean isTerminal = statusStr != null && ExternalStatus.isFinalStatus(
-                        ExternalStatus.valueOf(statusStr));
-                if (isTerminal) {
-                    try {
-                        SubmissionResponse r = adapter.clearCompleted(submissionId);
-                        if (!Boolean.TRUE.equals(r.success())) {
-                            log.warn("clearCompleted returned failure for submission {}: {}", submissionId, r.message());
+                    for (Object[] row : rows) {
+                        Long id = ((Number) row[0]).longValue();
+                        String submissionId = (String) row[1];
+
+                        try {
+                            SubmissionResponse result = adapter.clearCompleted(submissionId);
+                            if (Boolean.TRUE.equals(result.success())) {
+                                toDelete.add(id);
+                            } else {
+                                log.warn("Failed to clear submission {} in cluster, will retry", submissionId);
+                            }
+                        } catch (Exception e) {
+                            log.warn("Error clearing submission {}, will retry: {}", submissionId, e.getMessage());
                         }
-                    } catch (Exception e) {
-                        log.warn("Failed to clearCompleted submission {}: {}", submissionId, e.getMessage());
                     }
-                } else {
-                    try {
-                        SubmissionResponse r = adapter.killSubmission(submissionId);
-                        if (Boolean.TRUE.equals(r.success())) {
-                            killCount++;
-                        }
-                    } catch (Exception e) {
-                        log.warn("Failed to kill submission {}: {}", submissionId, e.getMessage());
+
+                    if (!toDelete.isEmpty()) {
+                        repository.deleteAllIds(toDelete);
+                        log.info("Cleanup completed: deleted {} terminal records", toDelete.size());
                     }
                 }
-                ids.add(id);
-            }
-            return new ClearResult(ids, killCount);
-        });
+            });
 
-        for (Long id : result.toDelete()) {
-            repository.deleteById(id);
+            success = true;
+        } catch (Exception e) {
+            log.error("CleanupScheduler processBatch error", e);
         }
-
-        adapter.postClear();
-
-        log.info("Clear completed: deleted {} records, killed={}", result.toDelete().size(), result.killed());
-        return new SubmissionResponse("ClearResponse",
-                "Cleared " + result.toDelete().size() + " submissions (killed " + result.killed() + ")", null, null, true);
+        return new SubmissionResponse(
+                "clear",
+                "",
+                "",
+                "",
+                success
+        );
     }
 }

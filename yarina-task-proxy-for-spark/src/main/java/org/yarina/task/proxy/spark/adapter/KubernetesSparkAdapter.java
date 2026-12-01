@@ -84,7 +84,7 @@ public class KubernetesSparkAdapter extends SparkAdapterBase {
         String namespace = resolveNamespace();
         String podName = findDriverPodName(submissionId, namespace);
         if (podName == null) {
-            return new SubmissionResponse("KillResponse", ExternalStatus.UNKNOWN.name(), null, submissionId, false);
+            return new SubmissionResponse("KillResponse", ExternalStatus.UNKNOWN.name(), null, submissionId, true);
         }
         try {
             coreV1Api.deleteNamespacedPod(podName, namespace).execute();
@@ -93,29 +93,6 @@ public class KubernetesSparkAdapter extends SparkAdapterBase {
         } catch (ApiException e) {
             log.error("Failed to delete pod {}: {}", podName, e.getResponseBody(), e);
             return new SubmissionResponse("KillResponse", ExternalStatus.FAILED.name(), null, submissionId, false);
-        }
-    }
-
-    @Override
-    public SubmissionResponse killAllSubmissions() {
-        String namespace = resolveNamespace();
-        try {
-            V1PodList pods = coreV1Api.listNamespacedPod(namespace)
-                    .labelSelector(LABEL_APP + "=spark-driver")
-                    .execute();
-            int deleted = 0;
-            if (pods.getItems() != null) {
-                for (V1Pod pod : pods.getItems()) {
-                    String name = pod.getMetadata().getName();
-                    coreV1Api.deleteNamespacedPod(name, namespace).execute();
-                    deleted++;
-                }
-            }
-            log.warn("Deleted {} driver pods in namespace {}", deleted, namespace);
-            return new SubmissionResponse("KillAllResponse", ExternalStatus.KILLED.name() + " " + deleted + " pods", null, null, true);
-        } catch (ApiException e) {
-            log.error("Failed to kill all: {}", e.getResponseBody(), e);
-            return new SubmissionResponse("KillAllResponse", ExternalStatus.FAILED.name(), null, null, false);
         }
     }
 
@@ -158,20 +135,7 @@ public class KubernetesSparkAdapter extends SparkAdapterBase {
 
     @Override
     public SubmissionResponse clearCompleted(String submissionId) {
-        String namespace = resolveNamespace();
-        String podName = findDriverPodName(submissionId, namespace);
-        if (podName == null) {
-            log.warn("K8s driver pod for submission {} not found during clear in namespace {}", submissionId, namespace);
-            return new SubmissionResponse("ClearResponse", "NOT_FOUND", null, submissionId, true);
-        }
-        try {
-            coreV1Api.deleteNamespacedPod(podName, namespace).execute();
-            log.info("Cleared K8s driver pod {} for submission {} in namespace {}", podName, submissionId, namespace);
-            return new SubmissionResponse("ClearResponse", ExternalStatus.FINISHED.name(), null, submissionId, true);
-        } catch (ApiException e) {
-            log.error("Failed to clear K8s pod {} for submission {}: {}", podName, submissionId, e.getResponseBody(), e);
-            return new SubmissionResponse("ClearResponse", ExternalStatus.FAILED.name(), null, submissionId, false);
-        }
+        return killSubmission(submissionId);
     }
 
     private String findDriverPodName(String submissionId, String namespace) {

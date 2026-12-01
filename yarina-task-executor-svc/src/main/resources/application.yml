@@ -35,7 +35,7 @@ yarina:
     processor:
       sparkStandAloneClusterTaskProcessor:
         maxWaitToRunningStateTimeoutMs: 120000
-        sparkJobStatusCheckIntervalMs: 3000
+        sparkJobStatusCheckIntervalMs: 10000
     domains:
       platform:
         yarinastorage:

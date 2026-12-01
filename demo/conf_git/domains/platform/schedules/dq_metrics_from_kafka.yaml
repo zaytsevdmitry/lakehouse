@@ -1,0 +1,13 @@
+kind: Schedule
+keyName: dq_metrics_from_kafka
+description: regular schedule for client transactions
+intervalExpression: "* */5 * * * *"
+startDateTime: "2026-11-22T00:00:00.0+00:00"
+stopDateTime: "2027-01-01T00:00:00.0+00:00"
+enabled: true
+scenarioActs:
+  - name: metric_status
+    dataSetKeyName: metric_status
+    scenarioActTemplate: spark-kafka-c
+    intervalStart: "{{ adddays(targetDateTime, -1) }}"
+    intervalEnd: "{{ targetDateTime }}"

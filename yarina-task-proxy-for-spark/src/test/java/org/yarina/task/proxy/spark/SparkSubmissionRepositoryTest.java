@@ -228,7 +228,7 @@ class SparkSubmissionRepositoryTest {
             s2.setUpdatedAt(Instant.now().minusSeconds(600));
             repository.save(s2);
 
-            List<Object[]> rows = repository.claimForCleanup(10, 300);
+            List<Object[]> rows = repository.claimForCleanup(10, 300,ExternalStatus.FINAL_STATUS_NAMES);
 
             assertThat(rows).hasSize(2);
         }
@@ -239,7 +239,7 @@ class SparkSubmissionRepositoryTest {
             s.setUpdatedAt(Instant.now());
             repository.save(s);
 
-            List<Object[]> rows = repository.claimForCleanup(10, 3600);
+            List<Object[]> rows = repository.claimForCleanup(10, 3600,ExternalStatus.FINAL_STATUS_NAMES);
 
             assertThat(rows).isEmpty();
         }
@@ -250,7 +250,7 @@ class SparkSubmissionRepositoryTest {
             s.setUpdatedAt(Instant.now().minusSeconds(600));
             repository.save(s);
 
-            List<Object[]> rows = repository.claimForCleanup(10, 300);
+            List<Object[]> rows = repository.claimForCleanup(10, 300,ExternalStatus.FINAL_STATUS_NAMES);
 
             assertThat(rows).isEmpty();
         }

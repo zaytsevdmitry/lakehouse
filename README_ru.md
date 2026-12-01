@@ -47,14 +47,15 @@ United namespace
 | [yarina-domain-api](yarina-domain-api)                                             | Релиз     | [doc](yarina-domain-api/doc-ru/readme.md)          |
 | [yarina-scheduler-rest-client](yarina-scheduler-rest-client)                       | Релиз     |                                                        |
 | [yarina-scheduler-svc](yarina-scheduler-svc)                                       | Релиз     | [doc](yarina-scheduler-svc/doc-ru/readme.md)        |
+| [yarina-spark-kafka-catalog](yarina-spark-kafka-catalog)                           | Прототип  | [doc](yarina-spark-kafka-catalog/doc-ru/README.md)   |
 | [yarina-state-rest-client](yarina-state-rest-client)                               | Релиз     |                                                        |
 | [yarina-state-svc](yarina-state-svc)                                               | Релиз     | [doc](yarina-state-svc/doc-ru/readme.md)            |
 | [yarina-task-executor-api](yarina-task-executor-api)                               | Релиз     |                                                        |
 | [yarina-task-executor-rest-client](yarina-task-executor-rest-client)               | Релиз     |                                                        |
 | [yarina-task-executor-svc](yarina-task-executor-svc)                               | Релиз     | [doc](yarina-task-executor-svc/README_ru.md)        |
 | [yarina-task-executor-spark-api](yarina-task-executor-spark-api)                   | Релиз     | [doc](yarina-task-executor-spark-api/doc/readme.md) |
-| [yarina-task-executor-spark-dataset-app](yarina-task-executor-spark-dataset-app)   | Релиз     |                                                        |
-| [yarina-task-executor-spark-dq-app](yarina-task-executor-spark-dq-app)             | Прототип  |                                                        |
+| [yarina-task-executor-spark-dataset-app](yarina-task-executor-spark-dataset-app)   | Релиз     | [Kafka-тела](yarina-task-executor-spark-dataset-app/doc-ru/kafka-processor-bodies.md)                    |
+| [yarina-task-executor-spark-dq-app](yarina-task-executor-spark-dq-app)             | Прототип  | [doc](yarina-task-executor-spark-dq-app/doc-ru/README.md)                                                        |
 | [yarina-validators](yarina-validators)                                             | Прототип  |                                                        |
 | [yarina-ui-svc](yarina-ui-svc)                                                     | Релиз     | [doc](yarina-ui-svc/doc-ru/readme.md)               |
 | [yarina-airflow-integration](yarina-airflow-integration)                           | Релиз     | [doc](yarina-airflow-integration/README.md)         |
@@ -74,6 +75,10 @@ United namespace
 [Планирование](yarina-scheduler-svc/doc-ru/scheduling/Scheduling.md)
 
 [Состояния](yarina-state-svc/doc-ru/state_model/state-models.MD)
+
+[DQ: как писать тестсеты](./doc-ru/dq/README.md)
+
+[DQ Spark-модуль](./yarina-task-executor-spark-dq-app/doc-ru/README.md)
 
 [Командная строка](./yarina-cli/doc-ru/commandline.MD)
 

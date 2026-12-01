@@ -13,10 +13,10 @@ select si.id
 , sti.id sti_id
 , coalesce(stiel.last_heart_beat_date_time, sti.end_date_time) - sti.begin_date_time duration
 , sti.causes
-from lakehouse_scheduler.schedule_task_instance sti
-join lakehouse_scheduler.schedule_scenario_act_instance ssai on ssai.id =sti.schedule_scenario_act_instance_id
-join lakehouse_scheduler.schedule_instance si on si.id = ssai.schedule_instance_id
-left join lakehouse_scheduler.schedule_task_instance_execution_lock stiel on stiel.schedule_task_instance_id  = sti.id
+from yarina_scheduler.schedule_task_instance sti
+join yarina_scheduler.schedule_scenario_act_instance ssai on ssai.id =sti.schedule_scenario_act_instance_id
+join yarina_scheduler.schedule_instance si on si.id = ssai.schedule_instance_id
+left join yarina_scheduler.schedule_task_instance_execution_lock stiel on stiel.schedule_task_instance_id  = sti.id
 where ssai.status not in ('NEW', 'SUCCESS')
 order by sti.id 
 ;

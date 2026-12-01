@@ -48,6 +48,7 @@
         <module>yarina-task-proxy-for-spark-rest-client</module>
         <module>yarina-credential-providers-jdbc</module>
         <module>yarina-credential-providers-spark</module>
+        <module>yarina-spark-kafka-catalog</module>
     </modules>
     <dependencyManagement>
         <dependencies>
@@ -61,7 +62,7 @@
         </dependencies>
     </dependencyManagement>
     <properties>
-        <revision>1.1.2</revision>
+        <revision>1.2.0</revision>
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
         <maven.compiler.release>17</maven.compiler.release>

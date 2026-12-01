@@ -1,0 +1,60 @@
+kind: DataSet
+keyName: metric_status_kafka
+dataSourceKeyName: kafka_dq
+databaseSchemaName: ""
+tableName: metric_status
+description: DQ metric status events (MetricDQStatusDTO) from DataQuality component
+columnSchema:
+  - name: metricId
+    description: DQ metric identifier
+    dataType: bigint
+    nullable: false
+    order: 0
+  - name: catalogName
+    description: Catalog name
+    dataType: string
+    nullable: true
+    order: 1
+  - name: dataBaseSchemaName
+    description: Database schema name
+    dataType: string
+    nullable: true
+    order: 2
+  - name: tableName
+    description: Table name
+    dataType: string
+    nullable: true
+    order: 3
+  - name: currentDateTime
+    description: When the check was executed (ISO-8601)
+    dataType: timestamp
+    nullable: true
+    order: 4
+  - name: targetDateTime
+    description: Scheduler target datetime (ISO-8601)
+    dataType: timestamp
+    nullable: true
+    order: 5
+  - name: intervalStartDateTime
+    description: Check interval start (ISO-8601)
+    dataType: timestamp
+    nullable: true
+    order: 6
+  - name: intervalEndDateTime
+    description: Check interval end (ISO-8601)
+    dataType: timestamp
+    nullable: true
+    order: 7
+  - name: status
+    description: DQ status (enum name, e.g. SUCCESS/FAILED)
+    dataType: string
+    nullable: false
+    order: 8
+  - name: metricKeyName
+    description: DQ metric key name
+    dataType: string
+    nullable: true
+    order: 9
+properties:
+  key.column: metricId
+sources: {}

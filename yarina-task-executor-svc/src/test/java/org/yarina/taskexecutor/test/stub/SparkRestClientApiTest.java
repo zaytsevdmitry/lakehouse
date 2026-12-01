@@ -21,6 +21,7 @@ import org.yarina.client.api.utils.ObjectMapping;
 import org.yarina.client.rest.spark.SparkRestClientApi;
 import org.yarina.client.rest.spark.standalone.CreateRequest;
 import org.yarina.client.rest.spark.standalone.CreateResponse;
+import org.yarina.client.rest.spark.standalone.KillResponse;
 import org.yarina.client.rest.spark.standalone.StatusResponse;
 
 import java.io.IOException;
@@ -61,6 +62,11 @@ public class SparkRestClientApiTest implements SparkRestClientApi {
 
     @Override
     public StatusResponse getStatus(String submissionId) {
+        return null;
+    }
+
+    @Override
+    public KillResponse killSubmission(String submissionId) {
         return null;
     }
 }

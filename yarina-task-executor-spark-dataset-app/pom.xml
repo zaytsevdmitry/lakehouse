@@ -110,6 +110,12 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- Kafka source tables are exposed through this catalog; bodies only use readStream/read().table(...) -->
+        <dependency>
+            <groupId>yarina</groupId>
+            <artifactId>yarina-spark-kafka-catalog</artifactId>
+            <version>${project.version}</version>
+        </dependency>
 
         <dependency>
             <groupId>org.apache.spark</groupId>
@@ -196,6 +202,11 @@
             <artifactId>kafka</artifactId>
             <scope>test</scope>
             <version>1.20.4</version>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
     <build>

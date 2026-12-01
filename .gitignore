@@ -31,3 +31,4 @@ yarina-task-executor-spark-dq-app/dependency-reduced-pom.xml
 spark-warehouse
 target
 .flattened-pom.xml
+/update_version.py

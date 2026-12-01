@@ -19,10 +19,13 @@ package org.yarina.client.rest.spark;
 
 import org.yarina.client.rest.spark.standalone.CreateRequest;
 import org.yarina.client.rest.spark.standalone.CreateResponse;
+import org.yarina.client.rest.spark.standalone.KillResponse;
 import org.yarina.client.rest.spark.standalone.StatusResponse;
 
 public interface SparkRestClientApi {
     CreateResponse createSubmission(CreateRequest createRequest);
 
     StatusResponse getStatus(String submissionId);
+
+    KillResponse killSubmission(String submissionId);
 }

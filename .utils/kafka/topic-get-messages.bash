@@ -34,7 +34,7 @@ CONTAINER_IP=$(docker exec "$CONTAINER_NAME" hostname -i | awk '{print $1}')
 
 # Передаем полученный IP в утилиту
 # Чтение с форматированием JSON (требуется установленный jq на хосте)
-docker exec -it "$CONTAINER_NAME" /opt/kafka/bin/kafka-console-consumer.sh \
+docker exec -i "$CONTAINER_NAME" /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server "$CONTAINER_IP:9092" \
   --topic "$TOPIC_NAME" \
   --from-beginning | jq .

@@ -35,6 +35,16 @@ import java.util.stream.Collectors;
 
 public class TaskProcessConfigExtractor {
     private static final Logger logger = LoggerFactory.getLogger(TaskProcessConfigExtractor.class);
+
+    /**
+     * Builds a Jinja template expression for a table reference within its schema
+     * ({@code <databaseSchemaName>.<tableName>}), falling back to {@code <tableName>}
+     * when {@code databaseSchemaName} is undefined or empty.
+     *
+     * @param dataSetKeyName the unique key name of the dataset
+     * @return a Jinja template string for a schema-qualified or unqualified table name
+     * @throws IllegalArgumentException if {@code dataSetKeyName} is null or blank
+     */
     public static String ref(String dataSetKeyName) {
         if (dataSetKeyName == null || dataSetKeyName.isBlank()){
             logger.error("Error in Jinjava function. Attribute 'dataSet' cannot be blank");
@@ -53,22 +63,26 @@ public class TaskProcessConfigExtractor {
         }
     }
 
+    /**
+     * Builds a Jinja template expression for a fully qualified catalog table reference.
+     * Renders {@code <dataSourceKeyName>.<databaseSchemaName>.<tableName>} when {@code databaseSchemaName}
+     * is defined and non-empty, or falls back to a two-level {@code <dataSourceKeyName>.<tableName>}
+     * reference for schema-less sources (e.g., Kafka).
+     *
+     * @param dataSetKeyName the unique key name of the dataset
+     * @return a Jinja template string resolving to a 2-level or 3-level table identifier
+     * @throws IllegalArgumentException if {@code dataSetKeyName} is null or blank
+     */
     public static String refCat(String dataSetKeyName) {
-        if (dataSetKeyName == null || dataSetKeyName.isBlank())
+        if (dataSetKeyName == null || dataSetKeyName.isBlank()) {
             throw new IllegalArgumentException("Attribute 'dataSetKeyName' can not be blank");
-        try {
-
-            String result = "{{ " +
-                    "dataSets['" + dataSetKeyName + "'].dataSourceKeyName~'.'" +
-                    "~dataSets['" + dataSetKeyName + "'].databaseSchemaName~'.'" +
-                    "~dataSets['" + dataSetKeyName + "'].tableName " +
-                    "}}";
-            System.out.println(result);
-            return result;
-        } catch (Exception e) {
-            logger.error(e.getMessage());
-            throw e;
         }
+        String ds = "dataSets['" + dataSetKeyName + "']";
+        return "{% if " + ds + ".databaseSchemaName is defined and " + ds + ".databaseSchemaName != '' %}" +
+                "{{ " + ds + ".dataSourceKeyName~'.'~" + ds + ".databaseSchemaName~'.'~" + ds + ".tableName }}" +
+                "{% else %}" +
+                "{{ " + ds + ".dataSourceKeyName~'.'~" + ds + ".tableName }}" +
+                "{% endif %}";
     }
 
     public static String extractColumnsDDL(List<LinkedHashMap<String,String>> columnList) {

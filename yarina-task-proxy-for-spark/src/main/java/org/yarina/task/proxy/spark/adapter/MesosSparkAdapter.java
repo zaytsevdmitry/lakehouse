@@ -49,12 +49,6 @@ public class MesosSparkAdapter extends SparkAdapterBase {
     }
 
     @Override
-    public SubmissionResponse killAllSubmissions() {
-        log.warn("MESOS killAllSubmissions not yet implemented");
-        return new SubmissionResponse("KillAllResponse", "MESOS adapter not implemented", null, null, false);
-    }
-
-    @Override
     public SubmissionStatusResponse getSubmissionStatus(String submissionId) {
         log.warn("MESOS getSubmissionStatus not yet implemented. submissionId={}", submissionId);
         return new SubmissionStatusResponse("SparkStatusResponse", "MESOS adapter not implemented", null, submissionId, false, null, null, null);

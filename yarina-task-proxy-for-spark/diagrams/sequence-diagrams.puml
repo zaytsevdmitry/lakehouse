@@ -79,37 +79,76 @@ InspectSched -> PG : updateStatus(42, "RUNNING", "Running")
 
 Client -> Ctrl : POST /v1/submissions/kill/42
 Ctrl -> Svc : kill(42)
-Svc -> PG : findById(42)
-PG --> Svc : {submissionId:"driver-abc-123"}
-Svc -> Adapter : adapter.killSubmission("driver-abc-123")
-Adapter -> ClusterAPI : [cluster-specific kill]
-ClusterAPI --> Adapter : 200 OK
-Adapter --> Svc : success:true
-Svc -> PG : DELETE FROM spark_submissions WHERE id = 42
-Svc --> Ctrl : CreateSubmissionResponse(message:"KILLED", submissionId:"42")
-Ctrl --> Client : 200 OK
+Svc -> PG : SELECT * FROM spark_submissions\nWHERE id = 42\nFOR UPDATE NOWAIT
+PG --> Svc : row (locked), empty, or lock error
 
-== 6. POST /killall — kill all waiting ==
+alt row not found
+    Svc --> Ctrl : KillResponse(message="NOT_FOUND", success=false)
+else row locked by another transaction
+    Svc --> Ctrl : KillResponse("being processed", success=false)\nHTTP 200
+else status = WAITING
+    Svc -> PG : status = KILLED\nmessage = "Killed while waiting in queue"
+    Svc --> Ctrl : KillResponse(message="KILLED", success=true)
+else status is final
+    Svc --> Ctrl : KillResponse("already in final status", success=false)
+else non-final without submissionId
+    Svc --> Ctrl : KillResponse("no external submissionId", success=false)
+else non-final with submissionId
+    Svc -> Adapter : adapter.killSubmission("driver-abc-123")
+    Adapter -> ClusterAPI : [cluster-specific kill]
+    ClusterAPI --> Adapter : 200 OK
+    alt adapter success
+        Adapter --> Svc : success:true
+        Svc -> PG : status = KILLED\nmessage = "Killed in Spark"
+        Svc --> Ctrl : KillResponse(message="KILLED", success=true)
+    else adapter failure
+        Adapter --> Svc : success:false
+        Svc -> Svc : setRollbackOnly()
+        Svc --> Ctrl : KillResponse("Failed to kill...", success=false)
+    end
+end
+
+note right of Svc
+  The row is never deleted by kill;
+  cleanup removes it after retention.
+  An exception from the adapter rolls back
+  the transaction and returns HTTP 500.
+end note
+
+Ctrl --> Client : 200 OK (or 500 on adapter exception)
+
+== 6. POST /killall — kill all non-final ==
 
 Client -> Ctrl : POST /v1/submissions/killall
 Ctrl -> Svc : killAll()
-Svc -> PG : DELETE FROM spark_submissions WHERE status = WAITING
-Svc --> Ctrl : CreateSubmissionResponse(message:"KILLED N waiting tasks")
-Ctrl --> Client : 200 OK
+Svc -> PG : findIdsByStatusIn(NOT_FINAL_STATUSES)\n--\nWAITING, SUBMITTED, RUNNING, UNKNOWN
+PG --> Svc : [1, 2, 3]
 
-== 7. POST /clear — clear completed ==
-
-Client -> Ctrl : POST /v1/submissions/clear
-Ctrl -> Svc : clear()
-Svc -> PG : SELECT * FROM spark_submissions WHERE status = FINISHED
-
-loop for each completed submission
-    Svc -> Adapter : adapter.clearCompleted()
-    Adapter -> ClusterAPI : cluster-specific clear
-    Svc -> PG : DELETE FROM spark_submissions WHERE id = {id}
+loop for each id
+    Svc -> Svc : kill(id)
 end
 
-Svc --> Ctrl : CreateSubmissionResponse(message:"Cleared N submissions")
+Svc --> Ctrl : KillAllResponse(message:"KILLED 3 tasks", success=true)\nN = selected rows, not successful kills
+Ctrl --> Client : 200 OK
+
+== 7. POST /clear — clear terminal records older than retention ==
+
+Client -> Ctrl : POST /v1/submissions/clear (requires CONTROL)
+Ctrl -> Svc : clear()
+Svc -> PG : claimForCleanup(batchSize, retentionSeconds, FINAL_STATUS_NAMES)\n--\nWHERE status IN ('FINISHED','KILLED','FAILED','ERROR')\n  AND updated_at < now() - retentionSeconds\nFOR UPDATE SKIP LOCKED\nLIMIT batchSize
+
+loop for each terminal submission
+    Svc -> Adapter : adapter.clearCompleted(submissionId)
+    Adapter -> ClusterAPI : cluster-specific clear
+    alt adapter success
+        Svc -> PG : add id to toDelete
+    else failure or exception
+        Svc -> Svc : log WARN, keep row for next cycle
+    end
+end
+
+Svc -> PG : deleteAllIds(toDelete)
+Svc --> Ctrl : ClearResponse(success=true)
 Ctrl --> Client : 200 OK
 
 @enduml

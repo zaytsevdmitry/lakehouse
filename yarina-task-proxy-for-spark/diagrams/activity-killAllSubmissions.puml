@@ -10,9 +10,28 @@ start
 
 |Service|
 
-:DELETE FROM spark_submissions WHERE status = WAITING;
+:SELECT id FROM spark_submissions
+WHERE status IN (WAITING, SUBMITTED, RUNNING, UNKNOWN)
+ORDER BY created_at;
 
-:Return CreateSubmissionResponse(message=KILLED N waiting tasks, success=true);
+while (more IDs?) is (yes)
+
+    :kill(id)
+    (own FOR UPDATE NOWAIT transaction);
+
+endwhile (no)
+
+|Controller|
+
+:Return KillAllResponse(
+message="KILLED N tasks",
+success=true);
+
+note right
+  N = number of selected rows,
+  not the number of successful kills.
+  Individual failures are not aggregated.
+end note
 
 stop
 

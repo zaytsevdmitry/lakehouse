@@ -1,5 +1,54 @@
 # Changelog
 
+## [1.2.0]  2026-12-01
+
+### Added
+
+#### Kafka catalog for Spark (`yarina-spark-kafka-catalog`)
+- New Spark DataSource V2 module that exposes Kafka topics as regular Spark tables. Table metadata is loaded from Yarina `DataSetDTO` / `DataSourceDTO` (`keyName` is the catalog table name, `tableName` is the physical Kafka topic).
+- Read support: batch and micro-batch streaming reads via the Kafka client API; offset options `startingOffsets`/`endingOffsets` (`earliest`, `latest`, or JSON per-partition map) and `maxOffsetsPerTrigger`.
+- Batch broker-time index: `startingTimestamp`/`endingTimestamp` (ISO-8601 with offset or epoch ms) resolve `[start, end)` per partition through `KafkaConsumer.offsetsForTimes`, so only the selected segment is shipped to Spark. Timestamp bounds are batch-only.
+- Write support: V2 append/streaming write with JSON value serialization, optional `key.column`, producer options and `ACCEPT_ANY_SCHEMA` for subset writes.
+- Synthetic read-only broker columns appended to every table: `timestamp`, `offset`, `valueSize`; excluded from JSON writes and protected from payload/key-column name collisions.
+- Metadata/config resolution: `KafkaTableCatalog`, schema resolution with cache invalidation, table cache TTL (`table.cache.ttl.ms`), `ConfigRestClientApi` injection/reflection, Kafka option normalization, and secret resolution through Yarina `SecretProvider` (JAAS placeholder resolved only at client creation; provider keys masked in logs).
+- Tests: unit tests for offsets/options/schema/serialization/timestamp/table catalog and a Testcontainers Kafka integration test.
+
+#### Kafka / streaming processor bodies (`yarina-task-executor-spark-dataset-app`)
+- `ContinuousKafkaSparkTaskProcessorBody` (`continuousKafkaSparkTaskProcessorBody`): long-running streaming ingestion from one or more Kafka source datasets into a target table via the configured `getMergeDML()`. One StreamingQuery/checkpoint covers all Kafka sources; batches are split by source into global temp views; `maxIterations` counts successful MERGEs; checkpoint commits only after a successful MERGE; `maxOffsetsPerTrigger` and/or `maxBytesPerTrigger` supported.
+- `TimeBasedKafkaSparkTaskProcessorBody` (`timeBasedKafkaSparkTaskProcessorBody`): one bounded batch read for `[intervalStartDateTime, intervalEndDateTime)` supplied by the scheduler, using broker-side `startingTimestamp`/`endingTimestamp` with a Spark-side safeguard filter; no checkpoint/offset commit; replay is idempotent through the target PRIMARY/UNIQUE MERGE key.
+- `KafkaSparkProcessorBodyAbstract`: shared source discovery (`dataSetKeyName` target → `sources` → Kafka `DataSourceDTO`), catalog-name derivation from `DataSourceDTO.keyName`, `ConfigRestClientApi` injection into `KafkaCatalogConfig`, global temp-view wiring and MERGE rendering.
+- Documentation: `yarina-task-executor-spark-dataset-app/doc/kafka-processor-bodies.md` and `doc-ru/kafka-processor-bodies.md`.
+
+#### Demo / configuration
+- Demo Kafka data source, datasets, tasks, schedule and scenario for Kafka/DQ streaming flows (`demo/conf_git/domains/platform/...`), including `continuousKafkaSparkTaskTemplate` and `dq_metrics_from_kafka`.
+
+### Changed
+
+#### Spark proxy service (`yarina-task-proxy-for-spark`)
+- `kill(id)` no longer deletes rows. `WAITING` submissions become `KILLED` with message `Killed while waiting in queue`; final statuses are no-op responses; non-final submissions with an external `submissionId` call `adapter.killSubmission`, set `KILLED` on success, mark rollback-only on adapter failure, and propagate adapter exceptions as HTTP 500.
+- `kill(id)` now locks a single row with `SELECT ... FOR UPDATE NOWAIT` (`findByIdLockNoWait`). Lock contention is translated from `CannotAcquireLockException` to HTTP 200 with `success=false` and message `Submission is already being processed by another process`.
+- `killAll()` selects IDs from `ExternalStatus.NOT_FINAL_STATUSES` (`WAITING`, `SUBMITTED`, `RUNNING`, `UNKNOWN`) through `findIdsByStatusIn` and calls `kill(id)` per row; the response reports the selected count.
+- Cleanup is delegated to `SparkProxyService.clear()`, shared by `CleanupScheduler` and `POST /clear`. `clear()` claims terminal rows with `claimForCleanup(batchSize, retentionSeconds, ExternalStatus.FINAL_STATUS_NAMES)`, calls `adapter.clearCompleted(submissionId)`, and deletes only successfully cleared rows. `POST /clear` requires `<domain>:CONTROL`.
+- `SparkAdapter` contract changed: `killAllSubmissions()` removed, `clearCompleted(String submissionId)` added, `postClear()` kept as a default no-op hook. Kubernetes `clearCompleted` delegates to `killSubmission`, and missing Kubernetes driver pods are treated as a successful kill.
+- Status model corrections: Kubernetes `Pending` maps to `SUBMITTED`; YARN `NEW/NEW_SAVING/SUBMITTED/ACCEPTED` map to `SUBMITTED`; `ExternalStatus.fromInternal()` is an identity mapping with `UNKNOWN` fallback; final/non-final status sets are exposed by `ExternalStatus`.
+- Repository bulk updates/deletes use `@Modifying(clearAutomatically = true, flushAutomatically = true)`; repository API adds `findByIdLockNoWait`, `findIdsByStatusIn`, and status-aware `claimForCleanup`.
+- `GlobalExceptionHandler` generic error message changed to English: `Internal error: <message>`.
+
+#### Documentation
+- Spark proxy EN/RU READMEs updated for kill/clear semantics, lock contention, error responses, status mappings, adapter contract, cleanup delegation, and concurrency/persistence-context notes.
+- Spark proxy PlantUML diagrams updated: `activity-killSubmission`, `activity-killAllSubmissions`, `activity-clearCompleted`, `sequence-cleanup`, and kill/killall/clear sections of `sequence-diagrams`.
+
+### Fixed
+
+- Spark proxy Kubernetes adapter fixes and demo/K8s deployment fixes (`#29` follow-up work, 1.1.2 fix line).
+- Data quality mechanics fixes: DQ SQL templates/metrics/configuration adjustments and demo quality scripts.
+
+### Compatibility
+
+- `POST /kill/{submissionId}` no longer deletes `spark_submissions` rows; cancelled rows remain until cleanup retention expires. Clients that assumed deletion after kill should rely on submission status instead.
+- `SparkAdapter` implementors must replace `killAllSubmissions()`/parameterless clear handling with `clearCompleted(String submissionId)`; bulk kill is handled by `SparkProxyService`.
+- Kafka catalog module requires Spark 3.5.x (Scala 2.12), Java 17, a Kafka broker, and a Yarina `ConfigRestClientApi` implementation in the driver JVM.
+
 ## [1.1.1] — 2026-11-11
 
 Incident fix: Spark credential providers hammered OpenBao with redundant requests. With

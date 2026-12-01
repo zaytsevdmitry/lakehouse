@@ -47,7 +47,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<SubmissionResponse> handleGenericException(Exception ex) {
         log.error("Internal proxy error occurred: ", ex);
-        SubmissionResponse response = new SubmissionResponse("ErrorResponse", "Внутренняя ошибка прокси-сервиса: " + ex.getMessage(), null, null, false);
+        SubmissionResponse response = new SubmissionResponse("ErrorResponse", "Internal error: " + ex.getMessage(), null, null, false);
         return ResponseEntity.internalServerError().body(response);
     }
 }

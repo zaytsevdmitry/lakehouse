@@ -26,6 +26,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -56,16 +57,17 @@ public interface SparkSubmissionRepository extends JpaRepository<SparkSubmission
     List<Object[]> claimIncompleteTasks(@Param("batchSize") int batchSize);
 
     @Query(value = """
-            SELECT id, submission_id
-            FROM {h-schema}spark_submissions
-            WHERE status IN ('FINISHED', 'KILLED', 'FAILED', 'ERROR')
-              AND updated_at < now() - (:retentionSeconds || ' seconds')::interval
-            ORDER BY updated_at ASC
-            FOR UPDATE SKIP LOCKED
-            LIMIT :batchSize
-            """, nativeQuery = true)
+        SELECT id, submission_id
+        FROM {h-schema}spark_submissions
+        WHERE status IN (:finalStatuses)
+          AND updated_at < now() - (:retentionSeconds || ' seconds')::interval
+        ORDER BY updated_at ASC
+        FOR UPDATE SKIP LOCKED
+        LIMIT :batchSize
+        """, nativeQuery = true)
     List<Object[]> claimForCleanup(@Param("batchSize") int batchSize,
-                                   @Param("retentionSeconds") long retentionSeconds);
+            @Param("retentionSeconds") long retentionSeconds,
+            @Param("finalStatuses") Collection<String> finalStatuses);
 
     @Query(value = """
             SELECT id, submission_id, status
@@ -76,7 +78,7 @@ public interface SparkSubmissionRepository extends JpaRepository<SparkSubmission
             """, nativeQuery = true)
     List<Object[]> claimAllTasks(@Param("batchSize") int batchSize);
 
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query(value = """
             UPDATE {h-schema}spark_submissions
@@ -89,7 +91,7 @@ public interface SparkSubmissionRepository extends JpaRepository<SparkSubmission
                       @Param("status") String status,
                       @Param("message") String message);
 
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query(value = """
             UPDATE {h-schema}spark_submissions
@@ -119,11 +121,27 @@ public interface SparkSubmissionRepository extends JpaRepository<SparkSubmission
 
     Optional<SparkSubmission> findByIdAndSubmissionIdIsNotNull(Long id);
 
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional
     @Query(value = """
             DELETE FROM {h-schema}spark_submissions
             WHERE id IN :ids
             """, nativeQuery = true)
     void deleteAllIds(@Param("ids") List<Long> ids);
+
+
+    @Query(value = """
+        SELECT *
+        FROM {h-schema}spark_submissions
+        WHERE id = :id
+        FOR UPDATE NOWAIT
+        """, nativeQuery = true)
+    Optional<SparkSubmission> findByIdLockNoWait(@Param("id") Long id);
+
+    @Query("""
+        SELECT s.id FROM SparkSubmission s
+        WHERE s.status IN :statuses
+        ORDER BY s.createdAt ASC
+        """)
+    List<Long> findIdsByStatusIn(@Param("statuses") Collection<ExternalStatus> statuses);
 }

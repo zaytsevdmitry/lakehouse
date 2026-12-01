@@ -40,6 +40,7 @@ data:
           {"name": "catalog_name", "mapping": "catalogName", "type": "VARCHAR"},
           {"name": "data_base_schema_name", "mapping": "dataBaseSchemaName", "type": "VARCHAR"},
           {"name": "table_name", "mapping": "tableName", "type": "VARCHAR"},
+          {"name": "current_date_time", "mapping": "currentDateTime", "type": "TIMESTAMP", "dataFormat": "iso8601"},
           {"name": "target_date_time", "mapping": "targetDateTime", "type": "TIMESTAMP", "dataFormat": "iso8601"},
           {"name": "interval_start_date_time", "mapping": "intervalStartDateTime", "type": "TIMESTAMP", "dataFormat": "iso8601"},
           {"name": "interval_end_date_time", "mapping": "intervalEndDateTime", "type": "TIMESTAMP", "dataFormat": "iso8601"},

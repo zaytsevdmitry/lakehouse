@@ -17,7 +17,7 @@
 
 
 set -e
-export LH_VERSION=1.1.2
+export LH_VERSION=1.2.0
 cp -f ../../yarina-task-executor-spark-dataset-app/target/yarina-task-executor-spark-dataset-app-${LH_VERSION}-jar-with-dependencies.jar ./
 cp -f ../../yarina-task-executor-spark-dq-app/target/yarina-task-executor-spark-dq-app-${LH_VERSION}-jar-with-dependencies.jar ./
 cp -f ../../yarina-task-proxy-for-spark/target/yarina-task-proxy-for-spark-${LH_VERSION}-jar-with-dependencies.jar ./
@@ -25,4 +25,4 @@ cp -f ../../yarina-credential-providers-jdbc/target/yarina-credential-providers-
 cp -f ../../yarina-credential-providers-spark/target/yarina-credential-providers-spark-${LH_VERSION}.jar ./
 docker build  -t yarina-spark-aws:$LH_VERSION ./
 rm ./yarina*.jar
-docker images | grep yarina
+docker images | grep yarina | grep $LH_VERSION
