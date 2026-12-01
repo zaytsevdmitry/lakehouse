@@ -177,7 +177,7 @@ services:
       start_period: 20s
 
   hive-metastore:
-    image: yarina-hms:1.1.3
+    image: yarina-hms:1.2.0
     entrypoint: ["/bin/sh", "-c", "/service.sh"]
     container_name: hive-metastore
     restart: on-failure
