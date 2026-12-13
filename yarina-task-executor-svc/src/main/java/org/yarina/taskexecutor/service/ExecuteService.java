@@ -78,8 +78,8 @@ public class ExecuteService {
 
 
     public void takeAndRunTask(ScheduledTaskLockDTO scheduledTaskLockDTO)  {
-        TaskInstanceReleaseDTO taskInstanceReleaseDTO = new TaskInstanceReleaseDTO();
-        taskInstanceReleaseDTO.setLockId(scheduledTaskLockDTO.getLockId());
+        TaskResultDTO taskResultDTO = new TaskResultDTO(Status.Task.FAILED, "");
+        TaskInstanceReleaseDTO taskInstanceReleaseDTO = new TaskInstanceReleaseDTO(scheduledTaskLockDTO.getLockId(),taskResultDTO);
         TaskExecutionHeartBeatDTO taskExecutionHeartBeatDTO = new TaskExecutionHeartBeatDTO();
         taskExecutionHeartBeatDTO.setLockId(scheduledTaskLockDTO.getLockId());
 
@@ -94,17 +94,20 @@ public class ExecuteService {
             heardBeatService.start(taskExecutionHeartBeatDTO);
 
             p.runTask(sourceConfDTO,scheduledTaskLockDTO.getScheduledTaskEffectiveDTO(), jinJavaUtils);
-            taskInstanceReleaseDTO.setTaskResult(new TaskResultDTO(Status.Task.SUCCESS));
+            taskResultDTO.setStatus(Status.Task.SUCCESS);
         } catch (TaskConfigurationException e) {
             logger.error("Task creation error", e);
-            taskInstanceReleaseDTO.setTaskResult(new TaskResultDTO(Status.Task.CONF_ERROR, e.toString()));
+            taskResultDTO.setStatus(Status.Task.CONF_ERROR);
+            taskResultDTO.setCauses(e.toString());
         } catch (TaskFailedException e) {
             logger.error("Task execution error {}", e.getMessage());
             logger.error(e.getMessage(),e);
-            taskInstanceReleaseDTO.setTaskResult(new TaskResultDTO(Status.Task.FAILED, e.toString()));
+            taskResultDTO.setStatus(Status.Task.FAILED);
+            taskResultDTO.setCauses(e.toString());
         } catch (RuntimeException e) {
             logger.error("Task execution error", e);
-            taskInstanceReleaseDTO.setTaskResult(new TaskResultDTO(Status.Task.FAILED, e.toString()));
+            taskResultDTO.setStatus(Status.Task.FAILED);
+            taskResultDTO.setCauses(e.toString());
         } finally {
             logger.info("Status {}", taskInstanceReleaseDTO.getTaskResult().getStatus());
             heardBeatService.stop(taskExecutionHeartBeatDTO);
@@ -119,7 +122,11 @@ public class ExecuteService {
                     scheduledTaskLockDTO.getScheduledTaskEffectiveDTO().getScenarioActKeyName(),
                     taskInstanceReleaseDTO.getTaskResult().getStatus());
 
-            schedulerRestClientApi.lockRelease(taskInstanceReleaseDTO);
+            try{
+                schedulerRestClientApi.lockRelease(taskInstanceReleaseDTO);
+            }catch (RuntimeException e){
+                logger.warn(e.getMessage());
+            }
         }
     }
 

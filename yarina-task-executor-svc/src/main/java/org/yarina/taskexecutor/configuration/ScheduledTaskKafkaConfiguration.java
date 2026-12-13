@@ -19,6 +19,12 @@ package org.yarina.taskexecutor.configuration;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.listener.ContainerPausingBackOffHandler;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.listener.ListenerContainerPauseService;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.util.backoff.FixedBackOff;
 import org.yarina.client.api.dto.scheduler.tasks.ScheduledTaskMsgDTO;
 import org.yarina.client.api.serialization.task.ScheduledTaskMsgKafkaDeserializer;
 import org.slf4j.Logger;
@@ -29,6 +35,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.listener.ContainerProperties;
+import org.yarina.taskexecutor.exception.TaskLockTryExcessedException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -49,17 +56,33 @@ public class ScheduledTaskKafkaConfiguration {
         props.forEach((key, o) -> logger.info("ScheduledTask consumer properties {} -> {}", key, o.toString()));
         return props;
     }
-
     @Bean
-    public ConcurrentKafkaListenerContainerFactory<Long, ScheduledTaskMsgDTO> containerFactory() {
+    public ListenerContainerPauseService pauseService(KafkaListenerEndpointRegistry registry, TaskScheduler taskScheduler) {
+        return new ListenerContainerPauseService(registry, taskScheduler);
+    }
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<Long, ScheduledTaskMsgDTO> containerFactory(
+            ListenerContainerPauseService pauseService) {
         ConcurrentKafkaListenerContainerFactory<Long, ScheduledTaskMsgDTO> factory =
                 new ConcurrentKafkaListenerContainerFactory<Long, ScheduledTaskMsgDTO>();
         factory.setConsumerFactory(new DefaultKafkaConsumerFactory<>(getConsumerProperties()));
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL);
         factory.getContainerProperties().setSyncCommits(true);
-
+        factory.setCommonErrorHandler(errorHandler(pauseService));
         logger.info("consumer factory created");
         return factory;
+    }
+
+    @Bean
+    public DefaultErrorHandler errorHandler(ListenerContainerPauseService pauseService) {
+        FixedBackOff backOff = new FixedBackOff(5000L, FixedBackOff.UNLIMITED_ATTEMPTS);
+        DefaultErrorHandler handler = new DefaultErrorHandler(
+                (record, ex) -> logger.error("Failed record after retries: {}", record, ex),
+                backOff,
+                new ContainerPausingBackOffHandler(pauseService)
+        );
+        handler.addNotRetryableExceptions(IllegalArgumentException.class);
+        return handler;
     }
 
 }

@@ -27,13 +27,13 @@ import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
-@EnableScheduling
 public class HeardBeatService {
     private final Logger logger = LoggerFactory.getLogger(this.getClass());
     private final SchedulerRestClientApi schedulerRestClientApi;
-    private final Map<Long, TaskExecutionHeartBeatDTO> heartBeatMap = new HashMap<>();
+    private final ConcurrentHashMap<Long, TaskExecutionHeartBeatDTO> heartBeatMap = new ConcurrentHashMap<>();
 
     public HeardBeatService(
             SchedulerRestClientApi schedulerRestClientApi) {
@@ -44,18 +44,24 @@ public class HeardBeatService {
             fixedDelayString = "${yarina.task-executor.service.heart-beat-interval-ms}",
             initialDelayString = "${yarina.task-executor.service.heart-beat-initial-delay-ms}")
     public void sendHeardBeat() {
-        heartBeatMap.values().forEach(taskExecutionHeartBeatDTO -> {
-            logger.info("Preparing heartbeat {}", taskExecutionHeartBeatDTO);
-            schedulerRestClientApi.lockHeartBeat(taskExecutionHeartBeatDTO);
-            logger.info("Heartbeat lockId={} sent", taskExecutionHeartBeatDTO.getLockId());
+        heartBeatMap.values().forEach(dto -> {
+            try {
+                logger.info("Preparing heartbeat {}", dto);
+                schedulerRestClientApi.lockHeartBeat(dto);
+                logger.info("Heartbeat lockId={} sent", dto.getLockId());
+            } catch (Exception e) {
+                logger.error("Failed to send heartbeat for lockId={}", dto.getLockId(), e);
+            }
         });
     }
 
-    public void start(TaskExecutionHeartBeatDTO taskExecutionHeartBeatDTO) {
-        heartBeatMap.put(taskExecutionHeartBeatDTO.getLockId(), taskExecutionHeartBeatDTO);
+    public void start(TaskExecutionHeartBeatDTO dto) {
+        heartBeatMap.put(dto.getLockId(), dto);
+        logger.info("Heartbeat started for lockId={}, total={}", dto.getLockId(), heartBeatMap.size());
     }
 
-    public void stop(TaskExecutionHeartBeatDTO taskExecutionHeartBeatDTO) {
-        heartBeatMap.remove(taskExecutionHeartBeatDTO.getLockId());
+    public void stop(TaskExecutionHeartBeatDTO dto) {
+        heartBeatMap.remove(dto.getLockId());
+        logger.info("Heartbeat stopped for lockId={}, total={}", dto.getLockId(), heartBeatMap.size());
     }
 }

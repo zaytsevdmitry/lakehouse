@@ -250,11 +250,12 @@ public class ScheduleTaskInstanceService {
     @Transactional
     public void releaseTask(TaskInstanceReleaseDTO taskInstanceReleaseDTO) {
 
-        Status.Task t = taskInstanceReleaseDTO.getTaskResult().getStatus();
+        Status.Task newStatus = taskInstanceReleaseDTO.getTaskResult().getStatus();
 
-        if (t == Status.Task.SUCCESS ||
-                t == Status.Task.FAILED ||
-                t == Status.Task.CONF_ERROR) {
+        if (newStatus == Status.Task.SUCCESS ||
+                newStatus == Status.Task.QUEUED ||
+                newStatus == Status.Task.FAILED ||
+                newStatus == Status.Task.CONF_ERROR) {
 
             ScheduleTaskInstanceExecutionLock executionLock =
                     executionLockRepository
@@ -263,15 +264,27 @@ public class ScheduleTaskInstanceService {
                                     new ScheduledTaskInstanceLockNotFoundException(taskInstanceReleaseDTO.getLockId()));
 
             ScheduleTaskInstance sti = executionLock.getScheduleTaskInstance();
-            sti.setStatus(t);
-            sti.setEndDateTime(DateTimeUtils.now());
+
+            if (newStatus == Status.Task.QUEUED && sti.getStatus() != Status.Task.RUNNING) {
+                throw new ReleaseTaskStatusChangeException(newStatus);
+            }
+
+            sti.setStatus(newStatus);
             sti.setCauses(taskInstanceReleaseDTO.getTaskResult().getCauses());
+
+            if (newStatus == Status.Task.QUEUED) {
+                sti.setBeginDateTime(null);
+                sti.setEndDateTime(null);
+                sti.setServiceId(null);
+            } else {
+                sti.setEndDateTime(DateTimeUtils.now());
+            }
+
             repository.save(sti);
-
             executionLockRepository.delete(executionLock);
-
-        } else
-            throw new ReleaseTaskStatusChangeException(t);
+        }
+        else
+            throw new ReleaseTaskStatusChangeException(newStatus);
     }
 
     public List<ScheduledTaskDTO> findAll() {

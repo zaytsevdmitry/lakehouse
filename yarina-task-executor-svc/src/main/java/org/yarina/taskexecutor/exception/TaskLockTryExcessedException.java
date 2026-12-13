@@ -23,7 +23,4 @@ public class TaskLockTryExcessedException extends Exception {
         super();
     }
 
-    public TaskLockTryExcessedException(int tryNum) {
-        super(String.format("%d  attempts were made", tryNum));
-    }
 }
