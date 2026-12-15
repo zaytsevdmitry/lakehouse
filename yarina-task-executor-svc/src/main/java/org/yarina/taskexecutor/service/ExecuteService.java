@@ -23,8 +23,6 @@ import org.yarina.client.api.constant.SystemVarKeys;
 import org.yarina.client.api.dto.configs.dataset.DataSetDTO;
 import org.yarina.client.api.dto.configs.datasource.DataSourceDTO;
 import org.yarina.client.api.dto.scheduler.lock.ScheduledTaskLockDTO;
-import org.yarina.client.api.dto.scheduler.lock.TaskExecutionHeartBeatDTO;
-import org.yarina.client.api.dto.scheduler.lock.TaskInstanceReleaseDTO;
 import org.yarina.client.api.dto.scheduler.lock.TaskResultDTO;
 import org.yarina.client.api.dto.scheduler.tasks.ScheduledTaskDTO;
 import org.yarina.client.api.dto.task.SourceConfDTO;
@@ -32,7 +30,6 @@ import org.yarina.client.api.exception.TaskConfigurationException;
 import org.yarina.client.api.exception.TaskFailedException;
 import org.yarina.client.api.utils.ObjectMapping;
 import org.yarina.client.rest.config.ConfigRestClientApi;
-import org.yarina.client.rest.scheduler.SchedulerRestClientApi;
 import org.yarina.jinja.java.JinJavaFactory;
 import org.yarina.jinja.java.JinJavaUtils;
 import org.yarina.taskexecutor.api.processor.TaskProcessor;
@@ -49,21 +46,16 @@ import java.util.Map;
 @Service
 public class ExecuteService {
     private final Logger logger = LoggerFactory.getLogger(this.getClass());
-    private final SchedulerRestClientApi schedulerRestClientApi;
     private final ConfigRestClientApi configRestClientApi;
     private final ConfigurableApplicationContext applicationContext;
-    private final HeardBeatService heardBeatService;
     private final DomainDataSourceServiceProperties domainDataSourceServiceProperties;
 
     public ExecuteService(
-            SchedulerRestClientApi schedulerRestClientApi, ConfigRestClientApi configRestClientApi,
+            ConfigRestClientApi configRestClientApi,
             ConfigurableApplicationContext applicationContext,
-            HeardBeatService heardBeatService,
             DomainDataSourceServiceProperties domainDataSourceServiceProperties) {
-        this.schedulerRestClientApi = schedulerRestClientApi;
         this.configRestClientApi = configRestClientApi;
         this.applicationContext = applicationContext;
-        this.heardBeatService = heardBeatService;
         this.domainDataSourceServiceProperties = domainDataSourceServiceProperties;
     }
 
@@ -77,11 +69,8 @@ public class ExecuteService {
     }
 
 
-    public void takeAndRunTask(ScheduledTaskLockDTO scheduledTaskLockDTO)  {
+    public TaskResultDTO takeAndRunTask(ScheduledTaskLockDTO scheduledTaskLockDTO)  {
         TaskResultDTO taskResultDTO = new TaskResultDTO(Status.Task.FAILED, "");
-        TaskInstanceReleaseDTO taskInstanceReleaseDTO = new TaskInstanceReleaseDTO(scheduledTaskLockDTO.getLockId(),taskResultDTO);
-        TaskExecutionHeartBeatDTO taskExecutionHeartBeatDTO = new TaskExecutionHeartBeatDTO();
-        taskExecutionHeartBeatDTO.setLockId(scheduledTaskLockDTO.getLockId());
 
         try {
             TaskProcessor p = (TaskProcessor) applicationContext.getBean(scheduledTaskLockDTO.getScheduledTaskEffectiveDTO().getTaskProcessor());
@@ -90,8 +79,6 @@ public class ExecuteService {
             JinJavaUtils jinJavaUtils = prepareProperties(
                     sourceConfDTO,
                     scheduledTaskLockDTO.getScheduledTaskEffectiveDTO());
-
-            heardBeatService.start(taskExecutionHeartBeatDTO);
 
             p.runTask(sourceConfDTO,scheduledTaskLockDTO.getScheduledTaskEffectiveDTO(), jinJavaUtils);
             taskResultDTO.setStatus(Status.Task.SUCCESS);
@@ -108,26 +95,8 @@ public class ExecuteService {
             logger.error("Task execution error", e);
             taskResultDTO.setStatus(Status.Task.FAILED);
             taskResultDTO.setCauses(e.toString());
-        } finally {
-            logger.info("Status {}", taskInstanceReleaseDTO.getTaskResult().getStatus());
-            heardBeatService.stop(taskExecutionHeartBeatDTO);
-            logger.info("Heartbeat shutdown");
-
-            logger.info(
-                    "Release lockid={}, task={}, scheduleName={}, scheduleTargetTimestamp={}, scenarioActName={}, status={}",
-                    scheduledTaskLockDTO.getLockId(),
-                    scheduledTaskLockDTO.getScheduledTaskEffectiveDTO().getName(),
-                    scheduledTaskLockDTO.getScheduledTaskEffectiveDTO().getScheduleKeyName(),
-                    scheduledTaskLockDTO.getScheduledTaskEffectiveDTO().getTargetDateTime(),
-                    scheduledTaskLockDTO.getScheduledTaskEffectiveDTO().getScenarioActKeyName(),
-                    taskInstanceReleaseDTO.getTaskResult().getStatus());
-
-            try{
-                schedulerRestClientApi.lockRelease(taskInstanceReleaseDTO);
-            }catch (RuntimeException e){
-                logger.warn(e.getMessage());
-            }
         }
+        return taskResultDTO;
     }
 
     private JinJavaUtils prepareProperties(

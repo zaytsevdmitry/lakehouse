@@ -432,7 +432,6 @@ services:
       "-Dyarina.client.rest.state.server.url=http://yarina-state-svc:8084",
       "-Dyarina.task-executor.scheduled.task.kafka.consumer.properties.group.id=database",
       "-Dyarina.task-executor.service.id=database",
-      "-Dyarina.task-executor.scheduled.task.kafka.consumer.concurrency=1",
       "-Dyarina.task-executor.scheduled.task.kafka.consumer.properties.bootstrap.servers=broker:9092",
       "-jar", "/opt/yarina-task-executor-svc-1.2.0-jar-with-dependencies.jar"
     ]

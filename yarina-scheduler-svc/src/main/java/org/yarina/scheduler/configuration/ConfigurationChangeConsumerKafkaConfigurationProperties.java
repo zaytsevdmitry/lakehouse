@@ -28,7 +28,6 @@ public class ConfigurationChangeConsumerKafkaConfigurationProperties {
 
     private String topics;
 
-    private Integer concurrency;
 
     public Map<String, String> getProperties() {
         return properties;
@@ -46,11 +45,4 @@ public class ConfigurationChangeConsumerKafkaConfigurationProperties {
         this.topics = topics;
     }
 
-    public Integer getConcurrency() {
-        return concurrency;
-    }
-
-    public void setConcurrency(Integer concurrency) {
-        this.concurrency = concurrency;
-    }
-}
+ }

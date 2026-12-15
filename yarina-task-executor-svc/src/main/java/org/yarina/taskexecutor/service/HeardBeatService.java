@@ -17,6 +17,8 @@
 
 package org.yarina.taskexecutor.service;
 
+import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Value;
 import org.yarina.client.api.dto.scheduler.lock.TaskExecutionHeartBeatDTO;
 import org.yarina.client.rest.scheduler.SchedulerRestClientApi;
 import org.slf4j.Logger;
@@ -28,6 +30,9 @@ import org.springframework.stereotype.Service;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class HeardBeatService {
@@ -35,14 +40,20 @@ public class HeardBeatService {
     private final SchedulerRestClientApi schedulerRestClientApi;
     private final ConcurrentHashMap<Long, TaskExecutionHeartBeatDTO> heartBeatMap = new ConcurrentHashMap<>();
 
+    private final ScheduledExecutorService executor;
     public HeardBeatService(
-            SchedulerRestClientApi schedulerRestClientApi) {
+            SchedulerRestClientApi schedulerRestClientApi,
+            @Value("${yarina.task-executor.service.heart-beat-interval-ms}") long intervalMs,
+            @Value("${yarina.task-executor.service.heart-beat-initial-delay-ms}") long initialDelayMs) {
         this.schedulerRestClientApi = schedulerRestClientApi;
+        this.executor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "heartbeat-sender");
+            t.setDaemon(true);
+            return t;
+        });
+        this.executor.scheduleWithFixedDelay(this::sendHeardBeat, initialDelayMs, intervalMs, TimeUnit.MILLISECONDS);
     }
 
-    @Scheduled(
-            fixedDelayString = "${yarina.task-executor.service.heart-beat-interval-ms}",
-            initialDelayString = "${yarina.task-executor.service.heart-beat-initial-delay-ms}")
     public void sendHeardBeat() {
         heartBeatMap.values().forEach(dto -> {
             try {
@@ -63,5 +74,11 @@ public class HeardBeatService {
     public void stop(TaskExecutionHeartBeatDTO dto) {
         heartBeatMap.remove(dto.getLockId());
         logger.info("Heartbeat stopped for lockId={}, total={}", dto.getLockId(), heartBeatMap.size());
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        executor.shutdownNow();
+        logger.info("Heartbeat executor shut down");
     }
 }
