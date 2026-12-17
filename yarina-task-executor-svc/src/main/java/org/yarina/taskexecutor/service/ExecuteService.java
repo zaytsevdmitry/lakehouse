@@ -69,18 +69,17 @@ public class ExecuteService {
     }
 
 
-    public TaskResultDTO takeAndRunTask(ScheduledTaskLockDTO scheduledTaskLockDTO)  {
+    public TaskResultDTO takeAndRunTask(ScheduledTaskDTO scheduledTaskDTO)  {
         TaskResultDTO taskResultDTO = new TaskResultDTO(Status.Task.FAILED, "");
 
         try {
-            TaskProcessor p = (TaskProcessor) applicationContext.getBean(scheduledTaskLockDTO.getScheduledTaskEffectiveDTO().getTaskProcessor());
-            SourceConfDTO sourceConfDTO = configRestClientApi.getSourceConfDTO(scheduledTaskLockDTO.getScheduledTaskEffectiveDTO().getDataSetKeyName());
+            TaskProcessor p = (TaskProcessor) applicationContext.getBean(scheduledTaskDTO.getTaskProcessor());
+            SourceConfDTO sourceConfDTO = configRestClientApi.getSourceConfDTO(scheduledTaskDTO.getDataSetKeyName());
             // made task globalContext based on task and source information
             JinJavaUtils jinJavaUtils = prepareProperties(
                     sourceConfDTO,
-                    scheduledTaskLockDTO.getScheduledTaskEffectiveDTO());
-
-            p.runTask(sourceConfDTO,scheduledTaskLockDTO.getScheduledTaskEffectiveDTO(), jinJavaUtils);
+                    scheduledTaskDTO);
+            p.runTask(sourceConfDTO,scheduledTaskDTO, jinJavaUtils);
             taskResultDTO.setStatus(Status.Task.SUCCESS);
         } catch (TaskConfigurationException e) {
             logger.error("Task creation error", e);

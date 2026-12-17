@@ -154,7 +154,7 @@ public class ScheduledTaskKafkaConsumerService {
         try {
             logger.info("Heartbeat start");
             heardBeatService.start(taskExecutionHeartBeatDTO);
-            taskResultDTO = executeService.takeAndRunTask(lock);
+            taskResultDTO = executeService.takeAndRunTask(lock.getScheduledTaskEffectiveDTO());
         } catch (Exception e) {
             logger.error("Task execution failed for lockId={}", lock.getLockId(), e);
             taskResultDTO.setCauses(e.getMessage());
