@@ -5,7 +5,9 @@ It receives a job, adapts it for the execution environment and passes it to that
 
 ## Important parameters for managing scaling
 in the service instance configuration
-- yarina.task-executor.scheduled.task.kafka.consumer.concurrency
+
+> yarina.task-executor.scheduled.task.kafka.consumer.concurrency allways overwrite by "1"
+
 - yarina.task-executor.scheduled.task.kafka.consumer.properties.group.id
 
 ```yaml
@@ -34,7 +36,6 @@ yarina:
       task:
         kafka:
           consumer:
-            concurrency: 1 #<--- Number of consumption threads
             properties:
               bootstrap.servers: 192.1.193.20:9092 #<--- broker from which we receive jobs
               group.id: default #<--- Usually used to fix received offsets. The service also filters by this value which messages to execute

@@ -53,9 +53,9 @@ yarina:
       id: first1
     scheduled:
       task:
+        max-concurrent-tasks: 1
         kafka:
           consumer:
-            concurrency: 1
             properties:
               bootstrap.servers: 192.1.193.20:9092
               group.id: default

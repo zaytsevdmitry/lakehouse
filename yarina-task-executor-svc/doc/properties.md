@@ -50,7 +50,6 @@ yarina:
       task:
         kafka:
           consumer:
-            concurrency: 1 # number of task consumption threads. 1 means the process will process 1 task at a time sequentially. The functionality is provided by Spring, it has not been tested in detail.
             properties:
               bootstrap.servers: 192.1.193.20:9092
               group.id: default  # Corresponds to the taskExecutionServiceGroupName parameter from the task configuration. if this parameter and the task's taskExecutionServiceGroupName do not match, the task is ignored because another executor group should take it
