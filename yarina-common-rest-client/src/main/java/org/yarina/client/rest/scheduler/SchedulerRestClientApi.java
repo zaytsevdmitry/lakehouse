@@ -17,6 +17,9 @@
 
 package org.yarina.client.rest.scheduler;
 
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 import org.yarina.client.api.dto.common.IntervalDTO;
 import org.yarina.client.api.dto.scheduler.ScheduleInstanceDTO;
 import org.yarina.client.api.dto.scheduler.ScheduleInstanceDAGDTO;

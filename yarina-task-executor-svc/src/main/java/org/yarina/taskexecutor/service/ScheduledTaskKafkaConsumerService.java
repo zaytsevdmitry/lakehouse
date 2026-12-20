@@ -1,13 +1,13 @@
 /*
  * "Yarina dataset self service" - the services set for managing data changes based on a metadata-driven approach
  * Copyright (C) 2026  Dmitry Zaytsev https://github.com/zaytsevdmitry/yarina
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *     https://www.apache.org/licenses/LICENSE-2.0.txt
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -17,90 +17,195 @@
 
 package org.yarina.taskexecutor.service;
 
+import jakarta.annotation.PreDestroy;
+import org.springframework.web.client.ResourceAccessException;
+import org.yarina.client.api.constant.Status;
 import org.yarina.client.api.dto.scheduler.lock.ScheduledTaskLockDTO;
+import org.yarina.client.api.dto.scheduler.lock.TaskExecutionHeartBeatDTO;
+import org.yarina.client.api.dto.scheduler.lock.TaskInstanceReleaseDTO;
+import org.yarina.client.api.dto.scheduler.lock.TaskResultDTO;
 import org.yarina.client.api.dto.scheduler.tasks.ScheduledTaskMsgDTO;
 import org.yarina.client.rest.scheduler.SchedulerRestClientApi;
-import org.yarina.taskexecutor.exception.TaskLockTryExcessedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
 @Service
 public class ScheduledTaskKafkaConsumerService {
+    private static final String LISTENER_ID = "scheduled-task-listener";
+
     private final Logger logger = LoggerFactory.getLogger(this.getClass());
     private final ExecuteService executeService;
     private final SchedulerRestClientApi schedulerRestClientApi;
+    private final KafkaListenerEndpointRegistry registry;
     private final String serviceId;
     private final String groupName;
-    private final Integer maxLockRetries;
-    private final Integer maxLockRetriesDuration;
+
+    private final HeardBeatService heardBeatService;
+
+    private final ThreadPoolExecutor taskPool;
+
+    private final AtomicInteger activeTasks = new AtomicInteger(0);
+
+    private final int maxConcurrentTasks;
 
     public ScheduledTaskKafkaConsumerService(
             ExecuteService executeService,
             SchedulerRestClientApi schedulerRestClientApi,
+            KafkaListenerEndpointRegistry registry,
+            HeardBeatService heardBeatService,
             @Value("${yarina.task-executor.service.id}") String serviceId,
             @Value("${yarina.task-executor.scheduled.task.kafka.consumer.properties.group.id}") String groupName,
-            @Value("${yarina.task-executor.service.max-lock-retries}") Integer maxLockRetries,
-            @Value("${yarina.task-executor.service.max-lock-retries-duration-ms}") Integer maxLockRetriesDuration
+            @Value("${yarina.task-executor.scheduled.task.max-concurrent-tasks}") int maxConcurrentTasks
     ) {
         this.executeService = executeService;
         this.schedulerRestClientApi = schedulerRestClientApi;
+        this.registry = registry;
         this.serviceId = serviceId;
         this.groupName = groupName;
-        this.maxLockRetries = maxLockRetries;
-        this.maxLockRetriesDuration = maxLockRetriesDuration;
+        this.heardBeatService = heardBeatService;
+        this.maxConcurrentTasks = maxConcurrentTasks;
+
+        this.taskPool = new ThreadPoolExecutor(
+                maxConcurrentTasks,                      // corePoolSize
+                maxConcurrentTasks,                      // maximumPoolSize
+                0L,
+                TimeUnit.MILLISECONDS,
+                new SynchronousQueue<>(),                // zero size queue
+                r -> {
+                    Thread t = new Thread(r, "scheduled-task-worker");
+                    t.setDaemon(false);
+                    return t;
+                },
+                new ThreadPoolExecutor.AbortPolicy()     // reject when full
+        );
     }
 
     @KafkaListener(
+            id = LISTENER_ID,
             topics = "#{'${yarina.task-executor.scheduled.task.kafka.consumer.topics}'.split(',')}",
-            concurrency = "#{'${yarina.task-executor.scheduled.task.kafka.consumer.concurrency}'}",
-            containerFactory = "containerFactory")
+            concurrency = "1",
+            containerFactory = "containerFactory",
+            groupId = "${yarina.task-executor.scheduled.task.kafka.consumer.properties.group.id}",
+            properties = {
+                    "max.poll.records=1"
+            })
     public void listen(ScheduledTaskMsgDTO scheduledTaskMsgDTO, Acknowledgment acknowledgment) throws Exception {
-
 
         logger.info("New task: id={} taskGroup {}",
                 scheduledTaskMsgDTO.getId(),
                 scheduledTaskMsgDTO.getTaskExecutionServiceGroupName());
 
-        ScheduledTaskLockDTO taskInstanceLockDTO = null;
-
-        if (scheduledTaskMsgDTO.getTaskExecutionServiceGroupName().equals(groupName)) {
-            taskInstanceLockDTO = takeLockWithReTries(scheduledTaskMsgDTO, 0);
-        } else {
-            logger.info(
-                    "TaskId={} skipped because taskGroup {} not equals {}",
+        if (!scheduledTaskMsgDTO.getTaskExecutionServiceGroupName().equals(groupName)) {
+            logger.info("TaskId={} skipped because taskGroup {} not equals {}",
                     scheduledTaskMsgDTO.getId(),
                     scheduledTaskMsgDTO.getTaskExecutionServiceGroupName(),
                     groupName);
+            acknowledgment.acknowledge();
+            return;
         }
+
+        if (activeTasks.get() >= maxConcurrentTasks) {
+            logger.warn("Pool is full, skipping lock acquisition for task id={}", scheduledTaskMsgDTO.getId());
+            // ContainerPausingBackOffHandler paused container.
+            throw new RejectedExecutionException("Task pool is full before locking");
+        }
+        ScheduledTaskLockDTO taskInstanceLockDTO = takeLock(scheduledTaskMsgDTO);
+
+        if (taskInstanceLockDTO == null) {
+            acknowledgment.acknowledge();   // нечего выполнять — коммитим
+            logger.info("No lock taken for task id={}, continuing poll", scheduledTaskMsgDTO.getId());
+            return;
+        }
+
+        final ScheduledTaskLockDTO lock = taskInstanceLockDTO;
+        activeTasks.incrementAndGet();
+
+        try {
+            taskPool.submit(() -> submitTask(lock));
+        } catch (RejectedExecutionException e) {
+            // Change task status back from RUNNING to QUEUED
+            backLockToTaskQueuedState(lock,"TaskExecutorScv: Pool is full");
+            activeTasks.decrementAndGet();
+            logger.warn("Pool is full, task id={} lockId={} rejected, not acking (will be redelivered)",
+                    scheduledTaskMsgDTO.getId(), lock.getLockId());
+            throw e;
+        }
+
         acknowledgment.acknowledge();
 
-        if (taskInstanceLockDTO != null)
-            executeService.takeAndRunTask(taskInstanceLockDTO);
+        logger.info("Iteration is done, activeTasks={}", activeTasks.get());
+    }
 
-        logger.info("Iteration is done");
+    private void submitTask(ScheduledTaskLockDTO lock ){
+        TaskExecutionHeartBeatDTO taskExecutionHeartBeatDTO = new TaskExecutionHeartBeatDTO();
+        taskExecutionHeartBeatDTO.setLockId(lock.getLockId());
+        TaskResultDTO taskResultDTO = new TaskResultDTO(Status.Task.FAILED);
+
+        try {
+            logger.info("Heartbeat start");
+            heardBeatService.start(taskExecutionHeartBeatDTO);
+            taskResultDTO = executeService.takeAndRunTask(lock.getScheduledTaskEffectiveDTO());
+        } catch (Exception e) {
+            logger.error("Task execution failed for lockId={}", lock.getLockId(), e);
+            taskResultDTO.setCauses(e.getMessage());
+        } finally {
+
+            heardBeatService.stop(taskExecutionHeartBeatDTO);
+            logger.info("Heartbeat shutdown");
+            int remaining = activeTasks.decrementAndGet();
+            logger.info("Task finished, lockId={}, activeTasks={}", lock.getLockId(), remaining);
+        }
+        try{
+            TaskInstanceReleaseDTO taskInstanceReleaseDTO = new TaskInstanceReleaseDTO(lock.getLockId(),taskResultDTO);
+            schedulerRestClientApi.lockRelease(taskInstanceReleaseDTO);
+        }catch (RuntimeException e){
+            logger.warn("Failed to release lock {}", lock.getLockId(), e);
+        }
+    }
+
+    private void backLockToTaskQueuedState(ScheduledTaskLockDTO lock, String causes){
+        TaskResultDTO taskResultDTO = new TaskResultDTO(Status.Task.QUEUED, causes);
+        TaskInstanceReleaseDTO taskInstanceReleaseDTO = new TaskInstanceReleaseDTO(lock.getLockId(),taskResultDTO);
+        try {
+            schedulerRestClientApi.lockRelease(taskInstanceReleaseDTO);
+        } catch (Exception ex) {
+            logger.error("Failed to release lock {} after rejection", lock.getLockId(), ex);
+        }
     }
 
 
-    private ScheduledTaskLockDTO takeLockWithReTries(ScheduledTaskMsgDTO scheduledTaskMsgDTO, int tryNum)
-            throws TaskLockTryExcessedException, InterruptedException {
-
-        if (tryNum == maxLockRetries) {
-            throw new TaskLockTryExcessedException(tryNum);
+    @PreDestroy
+    public void shutdown() {
+        logger.info("Shutting down task pool, activeTasks={}", activeTasks.get());
+        taskPool.shutdown();
+        try {
+            if (!taskPool.awaitTermination(60, TimeUnit.SECONDS)) {
+                taskPool.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            taskPool.shutdownNow();
+            Thread.currentThread().interrupt();
         }
+    }
 
-        ScheduledTaskLockDTO taskInstanceLockDTO = null;
+    private ScheduledTaskLockDTO takeLock(ScheduledTaskMsgDTO scheduledTaskMsgDTO)
+    {
 
-        try {//todo Caused by: java.net.ConnectException: Connection refused
+        try {
+            logger.info("Try to lock task id={}", scheduledTaskMsgDTO.getId());
 
-            logger.info("Trying to lock task id={}", scheduledTaskMsgDTO.getId());
-
-            taskInstanceLockDTO = schedulerRestClientApi.lockTaskById(scheduledTaskMsgDTO.getId(), serviceId);
+            ScheduledTaskLockDTO taskInstanceLockDTO = schedulerRestClientApi
+                    .lockTaskById(scheduledTaskMsgDTO.getId(), serviceId);
 
             logger.info("Lock taken lockId={}, task={}, scheduleName={}, scheduleTargetTimestamp={}, scenarioActName={}",
                     taskInstanceLockDTO.getLockId(),
@@ -108,29 +213,16 @@ public class ScheduledTaskKafkaConsumerService {
                     taskInstanceLockDTO.getScheduledTaskEffectiveDTO().getScheduleKeyName(),
                     taskInstanceLockDTO.getScheduledTaskEffectiveDTO().getTargetDateTime(),
                     taskInstanceLockDTO.getScheduledTaskEffectiveDTO().getScenarioActKeyName());
-
-
+            return taskInstanceLockDTO;
         } catch (HttpClientErrorException.NotFound nfe) {
             logger.info("Already resolved {}", nfe.getMessage());
-        } catch (HttpServerErrorException e) {
-            logger.warn("Cannot get the lock for task: id={} taskGroup {}, tryNum {}",
+            return null;
+        } catch (HttpServerErrorException | ResourceAccessException e) {
+            logger.warn("Cannot get the lock for task: id={} taskGroup {}, will be retried.",
                     scheduledTaskMsgDTO.getId(),
-                    scheduledTaskMsgDTO.getTaskExecutionServiceGroupName(),
-                    tryNum);
-
+                    scheduledTaskMsgDTO.getTaskExecutionServiceGroupName());
             logger.error(e.fillInStackTrace().toString());
-            logger.info("Waiting {} ms", maxLockRetriesDuration);
-            Thread.sleep(maxLockRetriesDuration);
-            tryNum++;
-            logger.info("Retry {} to lock lockId={}, task={}, scheduleName={}, scheduleTargetTimestamp={}, scenarioActName={}",
-                    tryNum,
-                    taskInstanceLockDTO.getLockId(),
-                    taskInstanceLockDTO.getScheduledTaskEffectiveDTO().getName(),
-                    taskInstanceLockDTO.getScheduledTaskEffectiveDTO().getScheduleKeyName(),
-                    taskInstanceLockDTO.getScheduledTaskEffectiveDTO().getTargetDateTime(),
-                    taskInstanceLockDTO.getScheduledTaskEffectiveDTO().getScenarioActKeyName());
-            taskInstanceLockDTO = takeLockWithReTries(scheduledTaskMsgDTO, tryNum);
+            throw e;
         }
-        return taskInstanceLockDTO;
     }
 }

@@ -17,15 +17,23 @@
 
 package org.yarina.client.rest;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 public class RestClientHelper {
-
+    private final Logger logger = LoggerFactory.getLogger(this.getClass());
     private final RestClient restClient;
+    private final Integer MAX_ATTEMPTS = 5;
+    private final Integer BASE_DELAY_MS = 1000;
+
 
     public RestClientHelper(RestClient restClient) {
         this.restClient = Objects.requireNonNull(restClient);
@@ -36,45 +44,48 @@ public class RestClientHelper {
     }
 
     public <T> T getDtoOne(String urn, Class<T> clazz) {
-        return restClient
+        return withRetry(() ->  restClient
                 .get()
                 .uri(urn)
                 .retrieve()
-                .body(clazz);
+                .body(clazz),
+                "getDtoOne(" + urn + ")");
     }
 
     public <T> T getDtoOne(String dtoName, String urn, Class<T> clazz) {
-        return restClient
+        return withRetry(() ->  restClient
                 .get()
                 .uri(urn, dtoName)
                 .retrieve()
-                .body(clazz);
+                .body(clazz),
+                "getDtoOne(" + urn + ")");
     }
 
     public <T> T getDtoOne(Map<String, ?> params, String urn, Class<T> clazz) {
-        return restClient
+        return withRetry(() ->  restClient
                 .get()
                 .uri(urn, params)
                 .retrieve()
-                .body(clazz);
+                .body(clazz),
+                "getDtoOne(" + urn + ")");
     }
 
     public <T> T getDtoOne(Object o, String urn, Class<T> clazz) {
-        return restClient
+        return withRetry(() ->  restClient
                 .post()
                 .uri(urn)
                 .body(o)
                 .retrieve()
-                .body(clazz);
+                .body(clazz), "getDtoOne(" + urn + ")");
     }
 
     public int putDTO(Object o, String urn) {
-        return restClient.put()
+        return withRetry(() ->  restClient.put()
                 .uri(urn)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(o)
                 .retrieve()
-                .toBodilessEntity().getStatusCode().value();
+                .toBodilessEntity().getStatusCode().value(), "putDTO(" + urn + ")");
     }
 
     public int postDTO(Object o, String urn) {
@@ -103,14 +114,44 @@ public class RestClientHelper {
     }
 
     public int deleteDtoByName(String id, String urn) {
-        return restClient
+        return withRetry(() ->  restClient
                 .delete()
                 .uri(urn, id)
                 .retrieve()
                 .toBodilessEntity()
                 .getStatusCode()
-                .value();
+                .value(),
+                "deleteDtoByName(" + urn + ")");
+    }
+    private <T> T withRetry(Supplier<T> action, String operation) {
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                return action.get();
+            } catch (RestClientResponseException e) {
+                if (e.getStatusCode().is4xxClientError()) {
+                    throw e;
+                }
+                last = e;
+                logger.warn("Attempt {}/{} failed for {}: {}", attempt, MAX_ATTEMPTS, operation, e.getMessage());
+            } catch (ResourceAccessException e) {
+                last = e;
+                logger.warn("Attempt {}/{} failed for {}: {}", attempt, MAX_ATTEMPTS, operation, e.getMessage());
+            }
+            if (attempt < MAX_ATTEMPTS) {
+                sleep(BASE_DELAY_MS * attempt, operation);
+            }
+        }
+        throw last;
     }
 
+    private void sleep(long delayMs, String operation) {
+        try {
+            Thread.sleep(delayMs);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupted during retry of " + operation, ie);
+        }
+    }
 
 }

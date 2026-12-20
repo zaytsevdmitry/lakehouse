@@ -18,7 +18,10 @@
 
 set -e
 set -v
-export LH_VERSION=1.2.0
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../../.env"
+export YARINA_VERSION
 pwd
 mkdir -p ./opt
 export CODE_ROOT="../.."
@@ -30,10 +33,10 @@ for app in \
   "yarina-state-svc" \
   "yarina-ui-svc"
 do
-  echo "Coping files $CODE_ROOT/$app/target/$app-$LH_VERSION-jar-with-dependencies.jar"
-  cp -f $CODE_ROOT/$app/target/$app-$LH_VERSION-jar-with-dependencies.jar ./opt/
+  echo "Coping files $CODE_ROOT/$app/target/$app-${YARINA_VERSION}-jar-with-dependencies.jar"
+  cp -f $CODE_ROOT/$app/target/$app-${YARINA_VERSION}-jar-with-dependencies.jar ./opt/
 done
 
-docker build -t yarina:$LH_VERSION ./
+docker build -t yarina:"${YARINA_VERSION}" ./
 docker images | grep yarina
 rm -rf ./opt

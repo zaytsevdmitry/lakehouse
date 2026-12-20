@@ -35,13 +35,17 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../../.env"
+export YARINA_VERSION
+
 # Configuration
-VERSION="1.2.0"
+VERSION="${YARINA_VERSION}"
 TMP_DIR="/tmp/yarina_k8s_conf_${VERSION}"
 # Resolved from the script location, so it can be run from any working directory.
 # The configuration tree is shared with demo/compose and therefore lives next to
 # the k8s directory; set CONF_GIT_SRC to read it from somewhere else.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCAL_CONF_SRC="${CONF_GIT_SRC:-${SCRIPT_DIR}/../conf_git}"
 DOMAINS_SRC="${LOCAL_CONF_SRC}/domains"
 NAMESPACE="yarina-management"

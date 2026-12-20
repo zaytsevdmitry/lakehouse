@@ -18,6 +18,10 @@
 java -version
 set -e
 set -v
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../.env"
+export YARINA_VERSION
 cd  ../
 pwd
 mvn clean package install
@@ -31,4 +35,4 @@ cd ../checkcontainer
 bash ./build.bash
 
 
-docker images | grep yarina | grep '1.2.0'
+docker images | grep yarina | grep "${YARINA_VERSION}"

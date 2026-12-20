@@ -14,6 +14,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../../.env"
+export YARINA_VERSION
 
 ps aux |grep kubectl |grep port-forward| grep  ' -n yarina-management'| awk '{print $2}'| xargs -r kill -9
 # Stop sending tasks

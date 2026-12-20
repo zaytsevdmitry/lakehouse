@@ -34,7 +34,7 @@ spec:
           command: ['sh', '-c', 'until wget -q -O /dev/null {{ .Values.keycloak.issuerUri }}; do echo waiting for keycloak; sleep 3; done']
       containers:
         - name: scheduler-svc
-          image: "{{ index .Values "conf-svc" "image" "repository" }}:{{ index .Values "conf-svc" "image" "tag" }}"
+          image: "{{ index .Values "conf-svc" "image" "repository" }}:{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}"
           imagePullPolicy: {{ index .Values "conf-svc" "image" "pullPolicy" }}
           ports:
             - containerPort: 8083
@@ -55,4 +55,4 @@ spec:
             -Dyarina.scheduler.run.delay-ms=5000
             -Dyarina.scheduler.resolvedeps.delay-ms=5000
             -Dyarina.client.rest.config.server.url=http://yarina-config-svc:8082
-            -jar /opt/yarina-scheduler-svc-{{ .Chart.AppVersion }}-jar-with-dependencies.jar"
+            -jar /opt/yarina-scheduler-svc-{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}-jar-with-dependencies.jar"

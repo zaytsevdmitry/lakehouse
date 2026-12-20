@@ -1,5 +1,7 @@
 FROM spark:3.5.8-scala2.12-java17-ubuntu
 
+ARG YARINA_VERSION
+
 USER root
 RUN apt-get update && \
     apt-get install -y --no-install-recommends bash procps groff less curl wget tar unzip  mc && \
@@ -57,8 +59,8 @@ RUN curl -Z -sSLfO https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/$
          -O https://repo1.maven.org/maven2/com/google/guava/guava/${GUAVA_VERSION}/guava-${GUAVA_VERSION}.jar \
          -O https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-annotations/${JACKSON_ANNOTATIONS_VERSION}/jackson-annotations-${JACKSON_ANNOTATIONS_VERSION}.jar
 
-ADD yarina-credential-providers-jdbc-1.2.0.jar ./
-ADD yarina-credential-providers-spark-1.2.0.jar ./
+ADD yarina-credential-providers-jdbc-${YARINA_VERSION}.jar ./
+ADD yarina-credential-providers-spark-${YARINA_VERSION}.jar ./
 
 WORKDIR /tmp
 
@@ -74,14 +76,14 @@ RUN mkdir -p /opt/spark/jmx && \
         https://github.com/prometheus/jmx_exporter/releases/download/${JMX_EXPORTER_VERSION}/jmx_prometheus_javaagent-${JMX_EXPORTER_VERSION}.jar
 
 LABEL type="yarina=spark" \
-      version="yarina-1.2.0_spark-3.5.8" \
+      version="yarina-${YARINA_VERSION}_spark-3.5.8" \
       features="spark, aws-s3a, postgres-jdbc, aws-cli"
 
 
 # Add application
-ADD yarina-task-executor-spark-dataset-app-1.2.0-jar-with-dependencies.jar ${APP_HOME}/
-ADD yarina-task-executor-spark-dq-app-1.2.0-jar-with-dependencies.jar ${APP_HOME}/
-ADD yarina-task-proxy-for-spark-1.2.0-jar-with-dependencies.jar ${APP_HOME}/
+ADD yarina-task-executor-spark-dataset-app-${YARINA_VERSION}-jar-with-dependencies.jar ${APP_HOME}/
+ADD yarina-task-executor-spark-dq-app-${YARINA_VERSION}-jar-with-dependencies.jar ${APP_HOME}/
+ADD yarina-task-proxy-for-spark-${YARINA_VERSION}-jar-with-dependencies.jar ${APP_HOME}/
 
 EXPOSE 4040 9083
 

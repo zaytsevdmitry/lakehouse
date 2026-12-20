@@ -20,7 +20,7 @@ spec:
           command: ['sh', '-c', 'until wget -q -O /dev/null {{ .Values.keycloak.issuerUri }}; do echo waiting for keycloak; sleep 3; done']
       containers:
         - name: ui-svc
-          image: "{{ index .Values "ui-svc" "image" "repository" }}:{{ index .Values "ui-svc" "image" "tag" }}"
+          image: "{{ index .Values "ui-svc" "image" "repository" }}:{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}"
           imagePullPolicy: {{ index .Values "ui-svc" "image" "pullPolicy" }}
           ports:
             - containerPort: 8080
@@ -114,4 +114,4 @@ spec:
             -Dyarina.domains.analytics.git.branch=main
             -Dyarina.domains.processing.git.repository-url=git://git-server:9418/processing.git
             -Dyarina.domains.processing.git.branch=main            
-            -jar /opt/yarina-ui-svc-{{ .Chart.AppVersion }}-jar-with-dependencies.jar"
+            -jar /opt/yarina-ui-svc-{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}-jar-with-dependencies.jar"

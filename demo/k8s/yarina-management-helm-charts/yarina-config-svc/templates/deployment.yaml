@@ -23,7 +23,7 @@ spec:
           command: ['sh', '-c', 'until git ls-remote {{ .Values.git.repositoryUrl }} >/dev/null 2>&1; do echo "waiting for git-server"; sleep 3; done']
       containers:
         - name: conf-svc
-          image: "{{ index .Values "conf-svc" "image" "repository" }}:{{ index .Values "conf-svc" "image" "tag" }}"
+          image: "{{ index .Values "conf-svc" "image" "repository" }}:{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}"
           imagePullPolicy: {{ index .Values "conf-svc" "image" "pullPolicy" }}
           ports:
             - containerPort: 8082
@@ -54,4 +54,4 @@ spec:
             -Dserver.port={{ .Values.java.serverPort }}
             -Dspring.datasource.url=jdbc:postgresql://db-dev:5432/postgresDB?ApplicationName=ConfigSVC
             -Dyarina.config.produce.kafka.producer.properties.bootstrap.servers=broker:9092
-            -jar /opt/yarina-config-svc-{{ .Chart.AppVersion }}-jar-with-dependencies.jar"
+            -jar /opt/yarina-config-svc-{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}-jar-with-dependencies.jar"

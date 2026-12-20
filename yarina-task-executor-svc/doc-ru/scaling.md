@@ -5,7 +5,7 @@
 
 ## Важные параметры для управления масштабированием
 в настройке экземпляра сервиса
-- yarina.task-executor.scheduled.task.kafka.consumer.concurrency
+> yarina.task-executor.scheduled.task.kafka.consumer.concurrency всегда перезаписывается значением 1
 - yarina.task-executor.scheduled.task.kafka.consumer.properties.group.id
 
 ```yaml
