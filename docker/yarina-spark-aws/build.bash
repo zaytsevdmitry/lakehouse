@@ -17,12 +17,15 @@
 
 
 set -e
-export LH_VERSION=1.2.0
-cp -f ../../yarina-task-executor-spark-dataset-app/target/yarina-task-executor-spark-dataset-app-${LH_VERSION}-jar-with-dependencies.jar ./
-cp -f ../../yarina-task-executor-spark-dq-app/target/yarina-task-executor-spark-dq-app-${LH_VERSION}-jar-with-dependencies.jar ./
-cp -f ../../yarina-task-proxy-for-spark/target/yarina-task-proxy-for-spark-${LH_VERSION}-jar-with-dependencies.jar ./
-cp -f ../../yarina-credential-providers-jdbc/target/yarina-credential-providers-jdbc-${LH_VERSION}.jar ./
-cp -f ../../yarina-credential-providers-spark/target/yarina-credential-providers-spark-${LH_VERSION}.jar ./
-docker build  -t yarina-spark-aws:$LH_VERSION ./
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../../.env"
+export YARINA_VERSION
+cp -f ../../yarina-task-executor-spark-dataset-app/target/yarina-task-executor-spark-dataset-app-${YARINA_VERSION}-jar-with-dependencies.jar ./
+cp -f ../../yarina-task-executor-spark-dq-app/target/yarina-task-executor-spark-dq-app-${YARINA_VERSION}-jar-with-dependencies.jar ./
+cp -f ../../yarina-task-proxy-for-spark/target/yarina-task-proxy-for-spark-${YARINA_VERSION}-jar-with-dependencies.jar ./
+cp -f ../../yarina-credential-providers-jdbc/target/yarina-credential-providers-jdbc-${YARINA_VERSION}.jar ./
+cp -f ../../yarina-credential-providers-spark/target/yarina-credential-providers-spark-${YARINA_VERSION}.jar ./
+docker build  --build-arg YARINA_VERSION="${YARINA_VERSION}" -t yarina-spark-aws:"${YARINA_VERSION}" ./
 rm ./yarina*.jar
-docker images | grep yarina | grep $LH_VERSION
+docker images | grep yarina | grep "${YARINA_VERSION}"

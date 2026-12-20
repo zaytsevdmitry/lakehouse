@@ -15,8 +15,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../../.env"
+export YARINA_VERSION
 
-minikube image rm yarina:1.2.0
-minikube image rm yarina-s3-check:1.2.0
-minikube image rm yarina-hms:1.2.0
-minikube image rm yarina-spark-aws:1.2.0
+minikube image rm "yarina:${YARINA_VERSION}"
+minikube image rm "yarina-s3-check:${YARINA_VERSION}"
+minikube image rm "yarina-hms:${YARINA_VERSION}"
+minikube image rm "yarina-spark-aws:${YARINA_VERSION}"

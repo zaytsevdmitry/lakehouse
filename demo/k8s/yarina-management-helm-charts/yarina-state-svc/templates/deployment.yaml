@@ -20,7 +20,7 @@ spec:
           command: ['sh', '-c', 'until wget -q -O /dev/null {{ .Values.keycloak.issuerUri }}; do echo waiting for keycloak; sleep 3; done']
       containers:
         - name: state-svc
-          image: "{{ index .Values "conf-svc" "image" "repository" }}:{{ index .Values "conf-svc" "image" "tag" }}"
+          image: "{{ index .Values "conf-svc" "image" "repository" }}:{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}"
           imagePullPolicy: {{ index .Values "conf-svc" "image" "pullPolicy" }}
           ports:
             - containerPort: 8084
@@ -35,4 +35,4 @@ spec:
             - "java
             -Dserver.port={{ .Values.java.serverPort }}
             -Dspring.datasource.url=jdbc:postgresql://db-dev:5432/postgresDB?ApplicationName=StateSVC
-            -jar /opt/yarina-state-svc-{{ .Chart.AppVersion }}-jar-with-dependencies.jar"
+            -jar /opt/yarina-state-svc-{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}-jar-with-dependencies.jar"

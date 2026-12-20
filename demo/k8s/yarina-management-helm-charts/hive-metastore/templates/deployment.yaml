@@ -29,7 +29,7 @@ spec:
               done
               echo "PostgreSQL is up and running!"
         - name: wait-and-init-minio
-          image: yarina-s3-check:{{ .Chart.AppVersion }}
+          image: yarina-s3-check:{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}
           imagePullPolicy: IfNotPresent
           env:
             - name: MINIO_ENDPOINT
@@ -40,7 +40,7 @@ spec:
               value: {{ .Values.config.s3.secretKey | quote }}
       containers:
         - name: hive-metastore
-          image: "{{ .Values.config.image.repository }}:{{ .Values.config.image.tag }}"
+          image: "{{ .Values.config.image.repository }}:{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}"
           imagePullPolicy: {{ .Values.config.image.pullPolicy }}
 
           command: ["/bin/sh", "-c"]

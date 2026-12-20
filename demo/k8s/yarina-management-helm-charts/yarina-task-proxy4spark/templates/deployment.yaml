@@ -21,7 +21,7 @@ spec:
           command: ['sh', '-c', 'until wget -q -O /dev/null {{ .Values.keycloak.issuerUri }}; do echo waiting for keycloak; sleep 3; done']
       containers:
         - name: proxy4spark
-          image: "{{ .Values.proxy4spark.image.repository }}:{{ .Values.proxy4spark.image.tag }}"
+          image: "{{ .Values.proxy4spark.image.repository }}:{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}"
           imagePullPolicy: {{ .Values.proxy4spark.image.pullPolicy }}
           ports:
             - containerPort: 8086
@@ -79,7 +79,7 @@ spec:
               subPath: spark-defaults.conf
           command: [ "/opt/java/jdk-23.0.2/bin/java",
                      "-Dserver.port={{ .Values.java.serverPort }}",
-                     "-jar", "/opt/yarina-task-spark-apps/yarina-task-proxy-for-spark-{{ .Chart.AppVersion }}-jar-with-dependencies.jar"]
+                     "-jar", "/opt/yarina-task-spark-apps/yarina-task-proxy-for-spark-{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) .Values.global) "yarinaVersion")) }}-jar-with-dependencies.jar"]
       volumes:
         - name: spark-defaults
           configMap:

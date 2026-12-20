@@ -18,10 +18,15 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../../.env"
+export YARINA_VERSION
+
 kubectl get pods -A
 
 echo build helm dependencies
-helm dependency update ./yarina-management-helm-charts/yarina-management
+helm dependency update "${SCRIPT_DIR}/yarina-management-helm-charts/yarina-management"
 
 # Function to check and load images into Minikube only if they are missing
 load_image_if_missing() {
@@ -36,15 +41,18 @@ load_image_if_missing() {
 }
 
 # Load only missing images
-load_image_if_missing "yarina:1.2.0"
-load_image_if_missing "yarina-s3-check:1.2.0"
-load_image_if_missing "yarina-hms:1.2.0"
-load_image_if_missing "yarina-spark-aws:1.2.0"
+load_image_if_missing "yarina:${YARINA_VERSION}"
+load_image_if_missing "yarina-s3-check:${YARINA_VERSION}"
+load_image_if_missing "yarina-hms:${YARINA_VERSION}"
+load_image_if_missing "yarina-spark-aws:${YARINA_VERSION}"
 
 echo -e "\e[34mAll yarina images processed\e[0m"
 
 echo install yarina-release
-helm install yarina-release ./yarina-management-helm-charts/yarina-management --create-namespace  --namespace yarina-management
+helm upgrade --install yarina-release "${SCRIPT_DIR}/yarina-management-helm-charts/yarina-management" \
+  --create-namespace \
+  --namespace yarina-management \
+  --set global.yarinaVersion="${YARINA_VERSION}"
 
 kubectl -n yarina-management get pods -o custom-columns="NAME:.metadata.name,STATUS:.status.phase,TASK-NAME:.metadata.annotations.yarina-management-task"
 

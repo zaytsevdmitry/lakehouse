@@ -2,7 +2,7 @@ replicaCount: 1
 
 image:
   repository: yarina-spark-aws
-  tag: 1.1.3
+  tag: ""
   pullPolicy: IfNotPresent
 
 # Секреты и окружение выносим в values для гибкости
@@ -23,5 +23,3 @@ resources:
   requests:
     cpu: "500m"
     memory: 1Gi
-
-

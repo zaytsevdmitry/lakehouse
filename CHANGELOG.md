@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.2.1] — 2026-12-20
+
+### Added
+
+#### Task executor concurrency and Kafka rebalance handling (`yarina-task-executor-svc`)
+- Long-running tasks no longer block the Kafka consumer: the listener executes tasks in a bounded `ThreadPoolExecutor` (`yarina.task-executor.scheduled.task.max-concurrent-tasks`, default `1`) while the consumer keeps polling with `max.poll.records=1` and manual acknowledgements.
+- Added a Kafka error handler based on `ContainerPausingBackOffHandler` / `ListenerContainerPauseService` (5-second fixed backoff, unlimited attempts). Retries are now performed by Kafka redelivery instead of a blocking sleep/retry loop inside the listener, which previously led to consumer rebalances during long-running tasks.
+- A task rejected because the pool is full is released back to the scheduler with status `QUEUED` and its message is not acknowledged, so it is redelivered; messages for other executor groups are acknowledged and skipped.
+- Heartbeat is started/stopped by the worker around each task execution, and the task pool is shut down gracefully on application shutdown (`@PreDestroy`).
+
+#### Utilities
+- `.utils/kafka/topic-get-groups.bash` — helper that lists consumer groups of a Kafka `broker` container.
+
+### Changed
+
+- **REST client**: `RestClientHelper` retries failed calls up to 5 times with a linearly increasing delay (1s, 2s, ...). Server errors (5xx) and `ResourceAccessException` (connectivity failures) are retried; 4xx responses are not.
+- **Executor / scheduler responsibilities**: `ExecuteService.takeAndRunTask` now only executes a task and returns `TaskResultDTO`; lock release and heartbeat handling moved to `ScheduledTaskKafkaConsumerService`. `HeardBeatService` uses its own single-threaded scheduled executor and a `ConcurrentHashMap` instead of Spring `@Scheduled`, with per-task error isolation.
+- **Requeue support**: scheduler `releaseTask` accepts `Status.Task.QUEUED` and resets `beginDateTime` / `endDateTime` / `serviceId` when a task is returned to the queue.
+- **Configuration**: `yarina.task-executor.scheduled.task.max-concurrent-tasks` replaces `...kafka.consumer.concurrency` (listener concurrency is fixed at `1`). Scaling/properties documentation and the compose command line were updated accordingly.
+- **Release versioning**: `YARINA_VERSION` in the repository-root `.env` (`1.2.1`) is now the single source of truth; `demo/k8s/.env` was removed and `pom.xml` revision bumped to `1.2.1`.
+  - k8s scripts (`bootstrap-configs.bash`, `install.bash`, `remove_images.bash`, `uninstall.bash`) source `../../.env`; `install.bash` uses `helm upgrade --install ... --set global.yarinaVersion="${YARINA_VERSION}"`, and image names for loading/removal are derived from the variable.
+  - Helm charts no longer hardcode `appVersion` or a default `global.yarinaVersion`; templates require `global.yarinaVersion` and use it for image tags, jar names and version labels.
+  - Docker build scripts source the root `.env`, and `LH_VERSION` was removed everywhere. The `yarina-spark-aws` build passes `YARINA_VERSION` as a build arg; its Dockerfile uses it in `ADD` / `LABEL`.
+  - Compose demo: all 21 Yarina image tags and jar versions are interpolated from `YARINA_VERSION` with a fail-fast `${YARINA_VERSION:?...}` check; `demo/compose/.env` is a symlink to `../../.env` and the install README documents the new flow.
+
+### Removed
+
+- `TaskLockNotFoundException` and `TaskLockTryExcessedException` — the retry/lock lookup logic that used them was removed from the consumer.
+- Obsolete `datasource.puml` diagram in `yarina-common`.
+
 ## [1.2.0]  2026-12-01
 
 ### Added

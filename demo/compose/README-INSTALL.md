@@ -8,8 +8,12 @@
 Выполнить команду
 
 ```shell
-docker compose up -d
+docker compose --env-file ../../.env -f docker-compose.yaml up -d
 ```
+
+Версия образов и jar-файлов Yarina берётся из корневого `.env` (`YARINA_VERSION`).
+Файл `demo/compose/.env` — симлинк на `../../.env`; при запуске compose из другого
+каталога используйте `docker compose --env-file ../../.env -f demo/compose/docker-compose.yaml ...`.
 
 ## Airflow 2.7.3
 
