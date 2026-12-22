@@ -11,6 +11,8 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { fetchLineage } from '../api.js';
+import useRefreshable from '../hooks/useRefreshable.js';
+import RefreshButton from './RefreshButton.jsx';
 
 function LineageNode({ data }) {
   return (
@@ -151,29 +153,25 @@ export function buildLineageLayout(center, vertices, edges) {
 }
 
 function LineageTab({ dataSetKeyName }) {
+  const fetcher = useCallback(async () => {
+    const lineage = await fetchLineage(dataSetKeyName);
+    return buildLineageLayout(dataSetKeyName, lineage.vertices || [], lineage.edges || []);
+  }, [dataSetKeyName]);
+
+  const { data: layout, loading, error, refresh } = useRefreshable(
+    fetcher,
+    [dataSetKeyName],
+    { immediate: Boolean(dataSetKeyName) }
+  );
   const [nodes, setNodes] = useState([]);
   const [edges, setEdges] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
-    if (!dataSetKeyName) {
-      setNodes([]);
-      setEdges([]);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    fetchLineage(dataSetKeyName)
-      .then((lineage) => {
-        const layout = buildLineageLayout(dataSetKeyName, lineage.vertices || [], lineage.edges || []);
-        setNodes(layout.nodes);
-        setEdges(layout.edges);
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [dataSetKeyName]);
+    if (!layout) return;
+    setNodes(layout.nodes);
+    setEdges(layout.edges);
+  }, [layout]);
 
   // Nodes are movable: every drag/selection change is applied to the local node
   // array, so the user can rearrange the automatic layout.
@@ -187,9 +185,12 @@ function LineageTab({ dataSetKeyName }) {
 
   return (
     <div className="lineage-tab">
+      <div className="tab-toolbar">
+        <RefreshButton loading={loading} onClick={refresh} title="Обновить lineage" />
+      </div>
       {error && <div className="error-box">Error: {error}</div>}
-      {loading && <div className="empty-box">Loading...</div>}
-      {!error && !loading && (
+      {!layout && loading && <div className="empty-box">Loading...</div>}
+      {layout && (
         <div className={`lineage-host${expanded ? ' diagram-fullscreen' : ''}`}>
           <ReactFlow
             key={dataSetKeyName}

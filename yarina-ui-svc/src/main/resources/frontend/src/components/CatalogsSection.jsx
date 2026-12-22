@@ -3,6 +3,8 @@ import { fetchConstraints, fetchDataSet, fetchDataSource, fetchStates } from '..
 import LineageTab from './LineageTab.jsx';
 import ModelTab from './ModelTab.jsx';
 import RelationsTab from './RelationsTab.jsx';
+import RefreshButton from './RefreshButton.jsx';
+import useRefreshable from '../hooks/useRefreshable.js';
 
 const TREE_MIN_PERCENT = 20;
 const TREE_MAX_PERCENT = 80;
@@ -213,20 +215,15 @@ function StatesTab({ dataSetKeyName }) {
   const initialDates = getInitialDates();
   const [fromDate, setFromDate] = useState(initialDates.fromDate);
   const [toDate, setToDate] = useState(initialDates.toDate);
-  const [states, setStates] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const { data, loading, error, refresh } = useRefreshable(
+    () => fetchStates(dataSetKeyName, fromDate, toDate),
+    [dataSetKeyName, fromDate, toDate],
+    { immediate: Boolean(dataSetKeyName) }
+  );
+  const states = data ?? [];
 
-  const load = () => {
-    if (!dataSetKeyName) return;
-    setLoading(true);
-    setError('');
-    fetchStates(dataSetKeyName, fromDate, toDate)
-      .then(setStates)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  };
-
+  // From/To are kept in local state, so they are preserved across refreshes;
+  // the button passes the current interval to the same fetcher (POST /api/states).
   return (
     <div className="states-tab">
       <div className="states-filter">
@@ -246,20 +243,17 @@ function StatesTab({ dataSetKeyName }) {
             onChange={(e) => setToDate(e.target.value)}
           />
         </div>
-        <button
-          className="states-filter-button"
-          onClick={load}
-          disabled={!dataSetKeyName || loading}
-        >
-          Show states
-        </button>
+        <RefreshButton
+          loading={loading}
+          onClick={refresh}
+          title="Обновить состояния"
+        />
       </div>
       {error && <div className="error-box">Error: {error}</div>}
-      {loading && <div className="empty-box">Loading...</div>}
       {!error && !loading && states.length === 0 && (
         <div className="empty-box">No states found.</div>
       )}
-      {!error && !loading && states.length > 0 && (
+      {!error && states.length > 0 && (
         <table className="states-table">
           <thead>
             <tr>
@@ -287,15 +281,17 @@ function StatesTab({ dataSetKeyName }) {
   );
 }
 
-function ColumnsTab({ dataSet }) {
+function ColumnsTab({ dataSet, loading, error }) {
   const columns = (dataSet && dataSet.columnSchema) || [];
   if (!dataSet) {
-    return <div className="empty-box">Select a table in the tree.</div>;
-  }
-  if (columns.length === 0) {
-    return <div className="empty-box">No columns found.</div>;
+    return loading ? <div className="empty-box">Loading...</div> : <div className="empty-box">Select a table in the tree.</div>;
   }
   return (
+    <div>
+      {error && <div className="error-box">Error: {error}</div>}
+      {columns.length === 0 ? (
+        <div className="empty-box">No columns found.</div>
+      ) : (
     <table className="states-table">
       <thead>
         <tr>
@@ -320,40 +316,32 @@ function ColumnsTab({ dataSet }) {
         ))}
       </tbody>
     </table>
+      )}
+    </div>
   );
 }
 
 function ConstraintsTab({ dataSetKeyName }) {
-  const [constraints, setConstraints] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!dataSetKeyName) {
-      setConstraints([]);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    fetchConstraints(dataSetKeyName)
-      .then(setConstraints)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [dataSetKeyName]);
+  const { data, loading, error, refresh } = useRefreshable(
+    () => fetchConstraints(dataSetKeyName),
+    [dataSetKeyName],
+    { immediate: Boolean(dataSetKeyName) }
+  );
+  const constraints = data ?? [];
 
   if (!dataSetKeyName) {
     return <div className="empty-box">Select a table in the tree.</div>;
   }
-  if (loading) {
-    return <div className="empty-box">Loading...</div>;
-  }
-  if (error) {
-    return <div className="error-box">Error: {error}</div>;
-  }
-  if (constraints.length === 0) {
-    return <div className="empty-box">No constraints found.</div>;
-  }
   return (
+    <div>
+      <div className="tab-toolbar">
+        <RefreshButton loading={loading} onClick={refresh} title="Обновить ограничения" />
+      </div>
+      {error && <div className="error-box">Error: {error}</div>}
+      {!loading && constraints.length === 0 && (
+        <div className="empty-box">No constraints found.</div>
+      )}
+      {constraints.length > 0 && (
     <table className="states-table">
       <thead>
         <tr>
@@ -390,18 +378,14 @@ function ConstraintsTab({ dataSetKeyName }) {
         ))}
       </tbody>
     </table>
+      )}
+    </div>
   );
 }
 
 function DatasetFields({ dataSet, loading, error }) {
-  if (loading) {
-    return <div className="empty-box">Loading...</div>;
-  }
-  if (error) {
-    return <div className="error-box">Error: {error}</div>;
-  }
   if (!dataSet) {
-    return <div className="empty-box">Select a table in the tree.</div>;
+    return loading ? <div className="empty-box">Loading...</div> : <div className="empty-box">Select a table in the tree.</div>;
   }
   const fields = [
     ['Key name', dataSet.keyName],
@@ -412,15 +396,25 @@ function DatasetFields({ dataSet, loading, error }) {
     ['Description', dataSet.description],
   ];
   return (
+    <div>
+      {error && <div className="error-box">Error: {error}</div>}
     <div className="dataset-fields">
       {fields.map(([label, value]) => (
         <Field key={label} label={label} value={value} />
       ))}
     </div>
+    </div>
   );
 }
 
-function TableTabs({ dataSet, loading, error, activeTab, onTabChange }) {
+function TableTabs({
+  dataSet,
+  loading,
+  error,
+  refreshDataSet,
+  activeTab,
+  onTabChange,
+}) {
   return (
     <div className="tabs">
       <div className="tab-list">
@@ -468,13 +462,22 @@ function TableTabs({ dataSet, loading, error, activeTab, onTabChange }) {
         </button>
       </div>
       <div className="tab-content">
+        {(activeTab === 'dataset' || activeTab === 'columns') && (
+          <div className="tab-toolbar">
+            <RefreshButton
+              loading={loading}
+              onClick={refreshDataSet}
+              title="Обновить датасет"
+            />
+          </div>
+        )}
         {activeTab === 'dataset' && (
           <DatasetFields dataSet={dataSet} loading={loading} error={error} />
         )}
         {activeTab === 'states' && (
           <StatesTab dataSetKeyName={dataSet ? dataSet.keyName : null} />
         )}
-        {activeTab === 'columns' && <ColumnsTab dataSet={dataSet} />}
+        {activeTab === 'columns' && <ColumnsTab dataSet={dataSet} loading={loading} error={error} />}
         {activeTab === 'constraints' && (
           <ConstraintsTab dataSetKeyName={dataSet ? dataSet.keyName : null} />
         )}
@@ -488,15 +491,36 @@ function TableTabs({ dataSet, loading, error, activeTab, onTabChange }) {
   );
 }
 
-export default function CatalogsSection({ catalogs, error }) {
+const EMPTY_CATALOGS = [];
+
+export default function CatalogsSection({
+  catalogs = EMPTY_CATALOGS,
+  error,
+  loading = false,
+  onRefresh,
+  lastUpdated = null,
+}) {
   const containerRef = useRef(null);
   const [treePercent, setTreePercent] = useState(TREE_DEFAULT_PERCENT);
   const [dragging, setDragging] = useState(false);
   const [selectedNode, setSelectedNode] = useState(null);
-  const [dataSet, setDataSet] = useState(null);
-  const [dataSetError, setDataSetError] = useState('');
-  const [loadingDataSet, setLoadingDataSet] = useState(false);
   const [activeTab, setActiveTab] = useState('dataset');
+
+  // Dataset and Columns share this single fetchDataSet result/refresh,
+  // so refreshing on either tab updates both.
+  const selectedTableKey = selectedNode && selectedNode.type === 'table'
+    ? selectedNode.keyName
+    : null;
+  const {
+    data: dataSet,
+    loading: loadingDataSet,
+    error: dataSetError,
+    refresh: refreshDataSet,
+  } = useRefreshable(
+    () => fetchDataSet(selectedTableKey),
+    [selectedTableKey],
+    { immediate: Boolean(selectedTableKey) }
+  );
 
   useEffect(() => {
     if (!dragging) return;
@@ -519,14 +543,6 @@ export default function CatalogsSection({ catalogs, error }) {
   const selectNode = useCallback((node) => {
     setSelectedNode(node);
     setActiveTab('dataset');
-    if (node.type === 'table') {
-      setLoadingDataSet(true);
-      setDataSetError('');
-      fetchDataSet(node.keyName)
-        .then(setDataSet)
-        .catch((e) => setDataSetError(e.message))
-        .finally(() => setLoadingDataSet(false));
-    }
   }, []);
 
   const buildTree = (rootNodes) =>
@@ -558,14 +574,34 @@ export default function CatalogsSection({ catalogs, error }) {
       })),
     }));
 
+  // When the catalog tree is refreshed, keep the selected node only if it still
+  // exists in the new tree. If it disappeared, reset selection so the right pane
+  // doesn't point to a stale/missing entity. Tabs are not auto-refreshed; the
+  // user can use each tab's Refresh button.
+  useEffect(() => {
+    if (!selectedNode) return;
+    const nodes = buildTree(catalogs);
+    const exists = (list) =>
+      list.some((n) => n.nodeId === selectedNode.nodeId || (n.children && exists(n.children)));
+    if (!exists(nodes)) {
+      setSelectedNode(null);
+    }
+  }, [catalogs]);
+
   return (
     <section className="section">
-      <h2>Catalog</h2>
+      <div className="section-header">
+        <h2>Catalog</h2>
+        <RefreshButton loading={loading} onClick={onRefresh} lastUpdated={lastUpdated} />
+      </div>
       {error && <div className="error-box">Error: {error}</div>}
-      {!error && catalogs.length === 0 && (
+      {!error && catalogs.length === 0 && !loading && (
         <div className="empty-box">No catalogs found.</div>
       )}
-      {!error && catalogs.length > 0 && (
+      {!error && catalogs.length === 0 && loading && (
+        <div className="empty-box">Loading...</div>
+      )}
+      {catalogs.length > 0 && (
         <div className="catalogs-layout" ref={containerRef}>
           <div className="catalog-pane catalog-pane--tree" style={{ width: `${treePercent}%` }}>
             <div className="tree">
@@ -600,6 +636,7 @@ export default function CatalogsSection({ catalogs, error }) {
                 dataSet={dataSet}
                 loading={loadingDataSet}
                 error={dataSetError}
+                refreshDataSet={refreshDataSet}
                 activeTab={activeTab}
                 onTabChange={setActiveTab}
               />

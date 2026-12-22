@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { fetchVcsSyncLogs, fetchVcsObjectLogs } from '../api.js';
 import useResizableSplit from '../hooks/useResizableSplit.js';
+import useRefreshable from '../hooks/useRefreshable.js';
+import RefreshButton from './RefreshButton.jsx';
 
 function toDateTimeLocalValue(date) {
   const offsetMs = date.getTimezoneOffset() * 60000;
@@ -56,9 +58,6 @@ function VcsLogPanel() {
   const [status, setStatus] = useState('');
   const [commitId, setCommitId] = useState('');
   const [domainKeyName, setDomainKeyName] = useState('');
-  const [syncLogs, setSyncLogs] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
   const [objectLogs, setObjectLogs] = useState([]);
   const [selectedCommitId, setSelectedCommitId] = useState(null);
   const [objectsError, setObjectsError] = useState('');
@@ -73,20 +72,18 @@ function VcsLogPanel() {
 
   const topPercent = split.percent;
 
-  const load = () => {
-    setLoading(true);
-    setError('');
-    fetchVcsSyncLogs({
+  const { data, loading, error, refresh, lastUpdated } = useRefreshable(
+    () => fetchVcsSyncLogs({
       from: new Date(fromDate).toISOString(),
       to: new Date(toDate).toISOString(),
       status: status || null,
       commitId: commitId || null,
       domainKeyName: domainKeyName || null,
-    })
-      .then(setSyncLogs)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  };
+    }),
+    [],
+    { immediate: false }
+  );
+  const syncLogs = data ?? [];
 
   const selectRow = (row) => {
     setSelectedCommitId(row.commitId);
@@ -141,9 +138,7 @@ function VcsLogPanel() {
             onChange={(e) => setDomainKeyName(e.target.value)}
           />
         </div>
-        <button className="states-filter-button" onClick={load} disabled={loading}>
-          Refresh
-        </button>
+        <RefreshButton loading={loading} onClick={refresh} lastUpdated={lastUpdated} />
       </div>
       <div className="vcs-log-layout" ref={containerRef}>
         <div className="catalog-pane" style={{ height: `${topPercent}%` }}>
@@ -228,14 +223,9 @@ function VcsObjectsSearchPanel() {
   const [filePath, setFilePath] = useState('');
   const [objectName, setObjectName] = useState('');
   const [domainKeyName, setDomainKeyName] = useState('');
-  const [objects, setObjects] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
 
-  const load = () => {
-    setLoading(true);
-    setError('');
-    fetchVcsObjectLogs({
+  const { data, loading, error, refresh, lastUpdated } = useRefreshable(
+    () => fetchVcsObjectLogs({
       commitId: null,
       kind: kind || null,
       from: new Date(fromDate).toISOString(),
@@ -243,11 +233,11 @@ function VcsObjectsSearchPanel() {
       filePath: filePath || null,
       objectName: objectName || null,
       domainKeyName: domainKeyName || null,
-    })
-      .then(setObjects)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  };
+    }),
+    [],
+    { immediate: false }
+  );
+  const objects = data ?? [];
 
   return (
     <div className="vcs-panel">
@@ -304,9 +294,7 @@ function VcsObjectsSearchPanel() {
             onChange={(e) => setDomainKeyName(e.target.value)}
           />
         </div>
-        <button className="states-filter-button" onClick={load} disabled={loading}>
-          Refresh
-        </button>
+        <RefreshButton loading={loading} onClick={refresh} lastUpdated={lastUpdated} />
       </div>
       {error && <div className="error-box">Error: {error}</div>}
       {loading && <div className="empty-box">Loading...</div>}

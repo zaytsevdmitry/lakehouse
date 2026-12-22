@@ -8,6 +8,8 @@ import {
   killAllSparkSubmissions,
   clearSparkCompleted,
 } from '../api.js';
+import useRefreshable from '../hooks/useRefreshable.js';
+import RefreshButton from './RefreshButton.jsx';
 
 const EXTERNAL_STATUSES = [
   'WAITING',
@@ -55,6 +57,7 @@ export default function SparkJobsSection() {
   const [cursorHistory, setCursorHistory] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const loadingRef = React.useRef(false);
 
   const [selectedId, setSelectedId] = useState(null);
   const [selectedRow, setSelectedRow] = useState(null);
@@ -92,6 +95,8 @@ export default function SparkJobsSection() {
 
   const load = (opts = {}) => {
     const { nextLastId = null, size = pageSize, history = [] } = opts;
+    if (loadingRef.current) return;
+    loadingRef.current = true;
     setLoading(true);
     setError('');
     fetchSparkSubmissions({
@@ -109,7 +114,10 @@ export default function SparkJobsSection() {
         setCursorHistory(history);
       })
       .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        loadingRef.current = false;
+        setLoading(false);
+      });
   };
 
   const refresh = () => load();
@@ -246,9 +254,7 @@ export default function SparkJobsSection() {
             ))}
           </select>
         </div>
-        <button className="states-filter-button" onClick={refresh} disabled={loading}>
-          Refresh
-        </button>
+        <RefreshButton loading={loading} onClick={refresh} />
       </div>
 
       {error && <div className="error-box">Error: {error}</div>}

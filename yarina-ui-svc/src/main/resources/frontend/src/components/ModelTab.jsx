@@ -8,6 +8,8 @@ import go from 'react-syntax-highlighter/dist/esm/languages/prism/go';
 import java from 'react-syntax-highlighter/dist/esm/languages/prism/java';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { fetchDataSetModelScript, fetchScript } from '../api.js';
+import useRefreshable from '../hooks/useRefreshable.js';
+import RefreshButton from './RefreshButton.jsx';
 
 SyntaxHighlighter.registerLanguage('sql', sql);
 SyntaxHighlighter.registerLanguage('scala', scala);
@@ -61,89 +63,75 @@ function CodeBlock({ language, code }) {
 }
 
 function ScriptsTab({ dataSet, language }) {
-  const [scripts, setScripts] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const refs = dataSet ? dataSet.scripts || [] : [];
+  const refsKey = refs.map((ref) => ref.key).join('\0');
 
-  useEffect(() => {
-    if (!dataSet) {
-      setScripts([]);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    const refs = dataSet.scripts || [];
-    Promise.all(
-      refs.map((ref) =>
-        fetchScript(ref.key)
-          .then((content) => ({ ref, content, status: 'ok' }))
-          .catch((e) => ({ ref, content: '', status: 'error', message: e.message }))
-      )
-    )
-      .then(setScripts)
-      .finally(() => setLoading(false));
-  }, [dataSet]);
+  const { data: scripts, loading, error, refresh } = useRefreshable(
+    async () =>
+      Promise.all(
+        refs.map((ref) =>
+          fetchScript(ref.key)
+            .then((content) => ({ ref, content, status: 'ok' }))
+            .catch((e) => ({ ref, content: '', status: 'error', message: e.message }))
+        )
+      ),
+    [refsKey],
+    { immediate: Boolean(dataSet) }
+  );
 
   if (!dataSet) {
     return <div className="empty-box">Select a table in the tree.</div>;
   }
-  if (loading) {
-    return <div className="empty-box">Loading...</div>;
-  }
-  if (error) {
-    return <div className="error-box">Error: {error}</div>;
-  }
-  if (scripts.length === 0) {
-    return <div className="empty-box">No scripts found.</div>;
-  }
   return (
-    <div className="model-scripts">
-      {scripts.map((entry) => (
-        <div className="model-script" key={entry.ref.key}>
-          <div className="model-script-title">{entry.ref.key}</div>
-          {entry.status === 'error' ? (
-            <div className="error-box">Error: {entry.message}</div>
-          ) : (
-            <div className="model-code">
-              <CodeBlock language={language} code={entry.content} />
+    <div>
+      <div className="tab-toolbar">
+        <RefreshButton loading={loading} onClick={refresh} title="Обновить скрипты" />
+      </div>
+      {error && <div className="error-box">Error: {error}</div>}
+      {!loading && (!scripts || scripts.length === 0) && (
+        <div className="empty-box">No scripts found.</div>
+      )}
+      {scripts && scripts.length > 0 && (
+        <div className="model-scripts">
+          {scripts.map((entry) => (
+            <div className="model-script" key={entry.ref.key}>
+              <div className="model-script-title">{entry.ref.key}</div>
+              {entry.status === 'error' ? (
+                <div className="error-box">Error: {entry.message}</div>
+              ) : (
+                <div className="model-code">
+                  <CodeBlock language={language} code={entry.content} />
+                </div>
+              )}
             </div>
-          )}
+          ))}
         </div>
-      ))}
+      )}
     </div>
   );
 }
 
 function CompleteTab({ dataSetKeyName, language }) {
-  const [code, setCode] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!dataSetKeyName) {
-      setCode('');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    fetchDataSetModelScript(dataSetKeyName)
-      .then(setCode)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [dataSetKeyName]);
+  const { data: code, loading, error, refresh } = useRefreshable(
+    () => fetchDataSetModelScript(dataSetKeyName),
+    [dataSetKeyName],
+    { immediate: Boolean(dataSetKeyName) }
+  );
 
   if (!dataSetKeyName) {
     return <div className="empty-box">Select a table in the tree.</div>;
   }
-  if (loading) {
-    return <div className="empty-box">Loading...</div>;
-  }
-  if (error) {
-    return <div className="error-box">Error: {error}</div>;
-  }
   return (
-    <div className="model-code">
-      <CodeBlock language={language} code={code} />
+    <div>
+      <div className="tab-toolbar">
+        <RefreshButton loading={loading} onClick={refresh} title="Обновить модель" />
+      </div>
+      {error && <div className="error-box">Error: {error}</div>}
+      {code ? (
+        <div className="model-code">
+          <CodeBlock language={language} code={code} />
+        </div>
+      ) : (!loading && !error && <div className="empty-box">No model script found.</div>)}
     </div>
   );
 }

@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { fetchCatalogTree, fetchServices, fetchCurrentUser, logout } from './api.js';
+import React, { useEffect, useState } from 'react';
+import { fetchCatalogTree, fetchCurrentUser, logout } from './api.js';
+import useRefreshable from './hooks/useRefreshable.js';
 import CatalogsSection from './components/CatalogsSection.jsx';
 import SchedulesSection from './components/SchedulesSection.jsx';
 import ServicesSection from './components/ServicesSection.jsx';
@@ -22,10 +23,16 @@ function getInitialTheme() {
 }
 
 export default function App() {
-  const [catalogTree, setCatalogTree] = useState([]);
-  const [services, setServices] = useState([]);
-  const [catalogError, setCatalogError] = useState('');
-  const [servicesError, setServicesError] = useState('');
+  // catalogTree stays owned by App (§3 architecture.md) and is shared with
+  // CatalogsSection. useRefreshable gives it the same spinner/lock/guard pattern
+  // as the dataset tabs and Services.
+  const {
+    data: catalogTree,
+    loading: catalogLoading,
+    error: catalogError,
+    refresh: onRefreshCatalog,
+    lastUpdated: catalogLastUpdated,
+  } = useRefreshable(fetchCatalogTree, []);
   const [theme, setTheme] = useState(getInitialTheme);
   const [userProfile, setUserProfile] = useState(null);
   const [activeSection, setActiveSection] = useState(INITIAL_SECTION || 'services');
@@ -40,21 +47,11 @@ export default function App() {
     );
   };
 
-  const reloadServices = useCallback(() => {
-    fetchServices()
-      .then(setServices)
-      .catch((e) => setServicesError(e.message));
-  }, []);
-
   useEffect(() => {
-    fetchCatalogTree()
-      .then(setCatalogTree)
-      .catch((e) => setCatalogError(e.message));
-    reloadServices();
     fetchCurrentUser()
       .then(setUserProfile)
       .catch(() => setUserProfile(null));
-  }, [reloadServices]);
+  }, []);
 
   const username = userProfile?.username || '';
 
@@ -126,7 +123,13 @@ export default function App() {
       <main className="app-main">
         {createdSections.has('catalog') && (
           <div className="section-pane" hidden={activeSection !== 'catalog'}>
-            <CatalogsSection catalogs={catalogTree} error={catalogError} />
+            <CatalogsSection
+              catalogs={catalogTree}
+              error={catalogError}
+              loading={catalogLoading}
+              onRefresh={onRefreshCatalog}
+              lastUpdated={catalogLastUpdated}
+            />
           </div>
         )}
         {createdSections.has('schedules') && (
@@ -141,7 +144,7 @@ export default function App() {
         )}
         {createdSections.has('services') && (
           <div className="section-pane" hidden={activeSection !== 'services'}>
-            <ServicesSection services={services} error={servicesError} />
+            <ServicesSection />
           </div>
         )}
         {createdSections.has('vcs') && (
