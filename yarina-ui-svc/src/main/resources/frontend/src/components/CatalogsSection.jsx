@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchConstraints, fetchDataSet, fetchDataSource, fetchStates } from '../api.js';
 import LineageTab from './LineageTab.jsx';
 import ModelTab from './ModelTab.jsx';
@@ -10,10 +10,14 @@ const TREE_MIN_PERCENT = 20;
 const TREE_MAX_PERCENT = 80;
 const TREE_DEFAULT_PERCENT = 30;
 
-function TreeNode({ node, depth, selected, onSelect }) {
+function TreeNode({ node, depth, selected, onSelect, forceExpandedIds }) {
   const [expanded, setExpanded] = useState(depth === 0);
   const hasChildren = node.children && node.children.length > 0;
   const isSelected = selected && selected.nodeId === node.nodeId;
+  // While a filter is active, ancestors of matches are force-expanded so the
+  // matching nodes are visible. Manual expand/collapse still works (ORed).
+  const forceExpand = Boolean(forceExpandedIds && forceExpandedIds.has(node.nodeId));
+  const isExpanded = expanded || forceExpand;
 
   const handleClick = (e) => {
     e.stopPropagation();
@@ -34,13 +38,13 @@ function TreeNode({ node, depth, selected, onSelect }) {
         title={node.label}
       >
         <span className="tree-chevron">
-          {hasChildren ? (expanded ? '\u25BC' : '\u25B6') : ''}
+          {hasChildren ? (isExpanded ? '\u25BC' : '\u25B6') : ''}
         </span>
         <span className="tree-icon">{node.icon}</span>
         <span className="tree-label">{node.label}</span>
         {node.badge != null && <span className="tree-badge">{node.badge}</span>}
       </div>
-      {expanded &&
+      {isExpanded &&
         hasChildren &&
         node.children.map((child) => (
           <TreeNode
@@ -49,6 +53,7 @@ function TreeNode({ node, depth, selected, onSelect }) {
             depth={depth + 1}
             selected={selected}
             onSelect={onSelect}
+            forceExpandedIds={forceExpandedIds}
           />
         ))}
     </div>
@@ -492,6 +497,105 @@ function TableTabs({
 }
 
 const EMPTY_CATALOGS = [];
+const FILTER_DEBOUNCE_MS = 200;
+
+function buildTree(rootNodes) {
+  return (rootNodes || []).map((dataSource) => ({
+    type: 'datasource',
+    keyName: dataSource.keyName,
+    nodeId: `datasource/${dataSource.keyName}`,
+    label: dataSource.keyName,
+    icon: '\u{1F5C4}\u{FE0F}',
+    badge: dataSource.badge,
+    children: (dataSource.children || []).map((schema) => ({
+      type: 'schema',
+      keyName: schema.keyName,
+      dataSourceKeyName: dataSource.keyName,
+      databaseSchemaName: schema.keyName,
+      nodeId: `datasource/${dataSource.keyName}/schema/${schema.keyName}`,
+      label: schema.keyName,
+      icon: '\u{1F4C1}',
+      badge: schema.badge,
+      children: (schema.children || []).map((table) => ({
+        type: 'table',
+        keyName: table.keyName,
+        nodeId: table.keyName,
+        label: table.tableName || table.keyName,
+        icon: '\u{1F4BE}',
+        badge: table.badge,
+        children: [],
+      })),
+    })),
+  }));
+}
+
+/**
+ * Case-insensitive substring match against a node's visible label and key name.
+ * @param {any} node
+ * @param {string} needle Lowercased, trimmed query.
+ */
+function nodeMatches(node, needle) {
+  const label = String(node.label || '').toLowerCase();
+  const key = String(node.keyName || '').toLowerCase();
+  return label.includes(needle) || key.includes(needle);
+}
+
+/**
+ * Contextual tree filter.
+ *
+ * Rules (fixed):
+ * - Empty query => original tree, no forced expansion.
+ * - Match is case-insensitive substring (trimmed).
+ * - If a node matches, it is kept together with all its ancestors and all its
+ *   descendants (a source/schema match reveals the whole branch).
+ * - If a descendant matches, its ancestors are kept and force-expanded so the
+ *   match is visible; non-matching siblings are pruned.
+ * - Original node objects are preserved (no mutation) so selection/keys stay stable.
+ *
+ * @param {any[]} nodes
+ * @param {string} query Raw query string.
+ * @returns {{ nodes: any[], forceExpandedIds: Set<string> | null, hasQuery: boolean }}
+ */
+function filterCatalogTree(nodes, query) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return { nodes, forceExpandedIds: null, hasQuery: false };
+  }
+
+  const forceExpandedIds = new Set();
+
+  const collectExpandableIds = (node) => {
+    const children = Array.isArray(node.children) ? node.children : [];
+    if (children.length > 0) {
+      forceExpandedIds.add(node.nodeId);
+      children.forEach(collectExpandableIds);
+    }
+  };
+
+  const filterNodes = (list, ancestorMatched) => {
+    const out = [];
+    for (const node of list) {
+      const selfMatched = ancestorMatched || nodeMatches(node, needle);
+      const children = Array.isArray(node.children) ? node.children : [];
+      if (selfMatched) {
+        // Keep the whole subtree when this node (or an ancestor) matches.
+        // Force-expand the whole matched branch so all descendants are visible.
+        collectExpandableIds(node);
+        out.push(node);
+        continue;
+      }
+      const filteredChildren = filterNodes(children, false);
+      if (filteredChildren.length > 0) {
+        // A descendant matched: keep this node as context and expand it.
+        forceExpandedIds.add(node.nodeId);
+        out.push({ ...node, children: filteredChildren });
+      }
+    }
+    return out;
+  };
+
+  return { nodes: filterNodes(nodes, false), forceExpandedIds, hasQuery: true };
+}
 
 export default function CatalogsSection({
   catalogs = EMPTY_CATALOGS,
@@ -505,6 +609,15 @@ export default function CatalogsSection({
   const [dragging, setDragging] = useState(false);
   const [selectedNode, setSelectedNode] = useState(null);
   const [activeTab, setActiveTab] = useState('dataset');
+  // Client-side tree filter (no API). Query is kept across refreshes and
+  // keep-alive tab switches because CatalogsSection stays mounted.
+  const [filterQuery, setFilterQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+
+  useEffect(() => {
+    const handle = setTimeout(() => setDebouncedQuery(filterQuery), FILTER_DEBOUNCE_MS);
+    return () => clearTimeout(handle);
+  }, [filterQuery]);
 
   // Dataset and Columns share this single fetchDataSet result/refresh,
   // so refreshing on either tab updates both.
@@ -545,48 +658,26 @@ export default function CatalogsSection({
     setActiveTab('dataset');
   }, []);
 
-  const buildTree = (rootNodes) =>
-    rootNodes.map((dataSource) => ({
-      type: 'datasource',
-      keyName: dataSource.keyName,
-      nodeId: `datasource/${dataSource.keyName}`,
-      label: dataSource.keyName,
-      icon: '\u{1F5C4}\u{FE0F}',
-      badge: dataSource.badge,
-      children: dataSource.children.map((schema) => ({
-        type: 'schema',
-        keyName: schema.keyName,
-        dataSourceKeyName: dataSource.keyName,
-        databaseSchemaName: schema.keyName,
-        nodeId: `datasource/${dataSource.keyName}/schema/${schema.keyName}`,
-        label: schema.keyName,
-        icon: '\u{1F4C1}',
-        badge: schema.badge,
-        children: schema.children.map((table) => ({
-          type: 'table',
-          keyName: table.keyName,
-          nodeId: table.keyName,
-          label: table.tableName || table.keyName,
-          icon: '\u{1F4BE}',
-          badge: table.badge,
-          children: [],
-        })),
-      })),
-    }));
+  const fullTree = useMemo(() => buildTree(catalogs), [catalogs]);
+  const { nodes: visibleTree, forceExpandedIds, hasQuery } = useMemo(
+    () => filterCatalogTree(fullTree, debouncedQuery),
+    [fullTree, debouncedQuery]
+  );
 
   // When the catalog tree is refreshed, keep the selected node only if it still
   // exists in the new tree. If it disappeared, reset selection so the right pane
   // doesn't point to a stale/missing entity. Tabs are not auto-refreshed; the
   // user can use each tab's Refresh button.
+  // Note: this checks the FULL (unfiltered) tree, so an active filter never
+  // resets the selection — the node just becomes hidden until the filter clears.
   useEffect(() => {
     if (!selectedNode) return;
-    const nodes = buildTree(catalogs);
     const exists = (list) =>
       list.some((n) => n.nodeId === selectedNode.nodeId || (n.children && exists(n.children)));
-    if (!exists(nodes)) {
+    if (!exists(fullTree)) {
       setSelectedNode(null);
     }
-  }, [catalogs]);
+  }, [fullTree, selectedNode]);
 
   return (
     <section className="section">
@@ -604,17 +695,44 @@ export default function CatalogsSection({
       {catalogs.length > 0 && (
         <div className="catalogs-layout" ref={containerRef}>
           <div className="catalog-pane catalog-pane--tree" style={{ width: `${treePercent}%` }}>
-            <div className="tree">
-              {buildTree(catalogs).map((node) => (
-                <TreeNode
-                  key={node.nodeId}
-                  node={node}
-                  depth={0}
-                  selected={selectedNode}
-                  onSelect={selectNode}
+            <div className="catalog-tree-filter">
+              <div className="states-filter-field">
+                <label htmlFor="catalog-tree-filter-input">Filter</label>
+                <input
+                  id="catalog-tree-filter-input"
+                  type="search"
+                  value={filterQuery}
+                  placeholder="Search by name"
+                  onChange={(e) => setFilterQuery(e.target.value)}
                 />
-              ))}
+              </div>
+              <div className="catalog-tree-filter-actions">
+                <button
+                  type="button"
+                  className="states-filter-button"
+                  onClick={() => setFilterQuery('')}
+                  disabled={!filterQuery}
+                >
+                  Clear
+                </button>
+              </div>
             </div>
+            {hasQuery && visibleTree.length === 0 ? (
+              <div className="empty-box">No matches for &quot;{filterQuery.trim()}&quot;.</div>
+            ) : (
+              <div className="tree">
+                {visibleTree.map((node) => (
+                  <TreeNode
+                    key={node.nodeId}
+                    node={node}
+                    depth={0}
+                    selected={selectedNode}
+                    onSelect={selectNode}
+                    forceExpandedIds={forceExpandedIds}
+                  />
+                ))}
+              </div>
+            )}
           </div>
           <div
             className={`catalog-splitter ${dragging ? 'catalog-splitter--dragging' : ''}`}

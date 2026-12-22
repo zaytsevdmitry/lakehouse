@@ -391,6 +391,38 @@ a {
   flex-shrink: 0;
 }
 
+.catalog-tree-filter {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+
+.catalog-tree-filter .states-filter-field input {
+  width: 100%;
+}
+
+.catalog-tree-filter-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.catalog-tree-filter-actions .states-filter-button {
+  padding: 5px 12px;
+  font-size: 13px;
+  background: var(--panel);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.catalog-tree-filter-actions .states-filter-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  opacity: 1;
+}
+
 .catalog-pane--tabs {
   flex: 1;
   min-width: 0;
