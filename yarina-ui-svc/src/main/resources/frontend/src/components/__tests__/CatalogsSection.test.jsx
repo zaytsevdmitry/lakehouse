@@ -80,6 +80,17 @@ async function typeFilter(value) {
 }
 
 describe('CatalogsSection tree filter', () => {
+  it('pins the filter above the scrollable tree container', () => {
+    const { container } = renderCatalog();
+    const pane = container.querySelector('.catalog-pane--tree');
+    const filter = pane.querySelector('.catalog-tree-filter');
+    const scroll = pane.querySelector('.catalog-tree-scroll');
+    expect(filter).not.toBeNull();
+    expect(scroll).not.toBeNull();
+    expect(filter.nextElementSibling).toBe(scroll);
+    expect(scroll.querySelector('.tree')).not.toBeNull();
+  });
+
   beforeEach(() => {
     vi.useRealTimers();
     fetchDataSet.mockResolvedValue({ keyName: 'ds.orders', columnSchema: [], constraints: {} });

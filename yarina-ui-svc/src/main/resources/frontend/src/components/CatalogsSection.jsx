@@ -717,22 +717,24 @@ export default function CatalogsSection({
                 </button>
               </div>
             </div>
-            {hasQuery && visibleTree.length === 0 ? (
-              <div className="empty-box">No matches for &quot;{filterQuery.trim()}&quot;.</div>
-            ) : (
-              <div className="tree">
-                {visibleTree.map((node) => (
-                  <TreeNode
-                    key={node.nodeId}
-                    node={node}
-                    depth={0}
-                    selected={selectedNode}
-                    onSelect={selectNode}
-                    forceExpandedIds={forceExpandedIds}
-                  />
-                ))}
-              </div>
-            )}
+            <div className="catalog-tree-scroll">
+              {hasQuery && visibleTree.length === 0 ? (
+                <div className="empty-box">No matches for &quot;{filterQuery.trim()}&quot;.</div>
+              ) : (
+                <div className="tree">
+                  {visibleTree.map((node) => (
+                    <TreeNode
+                      key={node.nodeId}
+                      node={node}
+                      depth={0}
+                      selected={selectedNode}
+                      onSelect={selectNode}
+                      forceExpandedIds={forceExpandedIds}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
           <div
             className={`catalog-splitter ${dragging ? 'catalog-splitter--dragging' : ''}`}

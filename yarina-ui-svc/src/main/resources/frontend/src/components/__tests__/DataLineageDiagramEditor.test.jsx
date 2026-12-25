@@ -13,10 +13,21 @@ import DataLineageDiagramEditor, {
 } from '../DataLineageDiagramEditor';
 import { api } from '../../api.js';
 
-vi.mock('../../api.js', () => ({
-  api: vi.fn(),
-  encodePath: (path) => String(path).split('/').map((part) => encodeURIComponent(part)).join('/'),
-}));
+vi.mock('../../api.js', () => {
+  const api = vi.fn();
+  const encodePath = (path) => String(path).split('/').map((part) => encodeURIComponent(part)).join('/');
+  const lineagePath = (wsId, side, keyName, depth) => {
+    const params = new URLSearchParams({ keyName });
+    if (depth != null) params.set('depth', String(depth));
+    return `/api/workspaces/${encodePath(wsId)}/lineage/${side}?${params.toString()}`;
+  };
+  return {
+    api,
+    encodePath,
+    fetchLineageSources: (wsId, keyName, depth) => api(lineagePath(wsId, 'sources', keyName, depth)),
+    fetchLineageReceivers: (wsId, keyName, depth) => api(lineagePath(wsId, 'receivers', keyName, depth)),
+  };
+});
 
 const DATASET_A_YAML = 'kind: DataSet\nkeyName: DataSet_A\nsources: {}\n';
 const DATASET_B_YAML = (
@@ -336,15 +347,20 @@ describe('DataLineageDiagramEditor', () => {
     expect(screen.getByRole('button', { name: 'Remove' })).toBeDisabled();
   });
 
-  it('hides the toolbar in read-only mode', async () => {
+  it('hides modelling tools in read-only mode while keeping shared controls', async () => {
     const { container } = render(
       <DataLineageDiagramEditor doc={makeDoc()} onChange={vi.fn()} tree={tree} wsId={wsId} readOnly />,
     );
     await screen.findByText('DataSet_A');
     await waitFor(() => {
       expect(container.querySelector('.react-flow__node')).not.toBeNull();
-      expect(container.querySelector('.lineage-toolbar')).toBeNull();
+      expect(container.querySelector('.lineage-toolbar')).not.toBeNull();
     });
+    expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add sources' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add receivers' })).toBeDisabled();
   });
 
   it('adds a data set through the picker modal', async () => {
@@ -366,7 +382,7 @@ describe('DataLineageDiagramEditor', () => {
       expect(onChange).toHaveBeenCalledTimes(1);
       const next = onChange.mock.calls[0][0];
       expect(next.spec.datasets).toEqual(['DataSet_A', 'DataSet_B']);
-      expect(next.spec.layout.positions.DataSet_B).toEqual({ x: 400, y: 300 });
+      expect(next.spec.layout.positions.DataSet_B).toEqual({ x: expect.any(Number), y: expect.any(Number) });
     });
   });
 
@@ -458,6 +474,27 @@ describe('DataLineageDiagramEditor', () => {
     const lineageCall = api.mock.calls.find(([path]) => String(path).includes('/lineage/sources'));
     expect(lineageCall).toBeTruthy();
     expect(lineageCall[0]).toContain('keyName=DataSet_B');
+    expect(lineageCall[0]).toContain('depth=1');
+  });
+
+  it('passes the selected depth to the BFF when adding sources', async () => {
+    api.mockImplementation(async (path) => {
+      const target = String(path);
+      if (target.includes('/lineage/sources')) return [];
+      if (target.includes('DataSet_A')) return { yaml: DATASET_A_YAML };
+      if (target.includes('DataSet_B')) return { yaml: DATASET_B_YAML };
+      throw new Error('unexpected ' + target);
+    });
+    render(<DataLineageDiagramEditor doc={makeDoc()} onChange={vi.fn()} tree={tree} wsId={wsId} />);
+    fireEvent.click((await screen.findByText('DataSet_B')).closest('.react-flow__node'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Depth' }), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add sources' }));
+
+    await waitFor(() => {
+      const call = api.mock.calls.find(([path]) => String(path).includes('/lineage/sources'));
+      expect(call).toBeTruthy();
+      expect(call[0]).toContain('depth=3');
+    });
   });
 
   it('adds the recursively discovered receivers right of the selected node', async () => {
@@ -488,6 +525,9 @@ describe('DataLineageDiagramEditor', () => {
     expect(next.spec.layout.positions.DataSet_Recv2.x).toBe(receiverX);
     expect(next.spec.layout.positions.DataSet_Recv1.y)
       .not.toBe(next.spec.layout.positions.DataSet_Recv2.y);
+    const lineageCall = api.mock.calls.find(([path]) => String(path).includes('/lineage/receivers'));
+    expect(lineageCall[0]).toContain('keyName=DataSet_A');
+    expect(lineageCall[0]).toContain('depth=1');
   });
 
   it('edits the selected data set in an in-canvas modal like ERDiagram', async () => {

@@ -63,7 +63,23 @@ public class ConfigRestClientApiImpl extends ConfigRestClientApiAbstract {
 
     @Override
     public DataSetLineageDTO getDataSetLineageDTO(String keyName) {
-        return restClientHelper.getDtoOne(keyName, Endpoint.DATA_LINEAGE_DATASET, DataSetLineageDTO.class);
+        return getDataSetLineageDTO(keyName, null, null);
+    }
+
+    @Override
+    public DataSetLineageDTO getDataSetLineageDTO(String keyName, Integer upstreamDepth, Integer downstreamDepth) {
+        return restClientHelper.getRestClient()
+                .get()
+                .uri(uriBuilder -> {
+                    var builder = uriBuilder.path(Endpoint.DATA_LINEAGE_DATASET);
+                    if (upstreamDepth != null)
+                        builder.queryParam("upstreamDepth", upstreamDepth);
+                    if (downstreamDepth != null)
+                        builder.queryParam("downstreamDepth", downstreamDepth);
+                    return builder.build(keyName);
+                })
+                .retrieve()
+                .body(DataSetLineageDTO.class);
     }
 
     public ScenarioActTemplateDTO getScenarioActTemplateDTO(String keyName) {

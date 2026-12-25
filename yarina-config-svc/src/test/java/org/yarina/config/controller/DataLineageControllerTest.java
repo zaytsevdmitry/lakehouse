@@ -34,11 +34,22 @@ class DataLineageControllerTest {
     @Test
     void getDataSetLineageDTODelegatesToService() {
         DataSetLineageDTO expected = new DataSetLineageDTO();
-        when(dataSetLineageService.findLineage("client_processing")).thenReturn(expected);
+        when(dataSetLineageService.findLineage("client_processing", null, null)).thenReturn(expected);
 
-        DataSetLineageDTO result = controller.getDataSetLineageDTO("client_processing");
+        DataSetLineageDTO result = controller.getDataSetLineageDTO("client_processing", null, null);
 
         assertThat(result).isSameAs(expected);
-        verify(dataSetLineageService).findLineage("client_processing");
+        verify(dataSetLineageService).findLineage("client_processing", null, null);
+    }
+
+    @Test
+    void getDataSetLineageDTOPassesDepthLimits() {
+        DataSetLineageDTO expected = new DataSetLineageDTO();
+        when(dataSetLineageService.findLineage("client_processing", 2, 0)).thenReturn(expected);
+
+        DataSetLineageDTO result = controller.getDataSetLineageDTO("client_processing", 2, 0);
+
+        assertThat(result).isSameAs(expected);
+        verify(dataSetLineageService).findLineage("client_processing", 2, 0);
     }
 }

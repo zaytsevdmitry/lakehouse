@@ -25,6 +25,7 @@ import org.yarina.ui.service.CatalogService;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -51,8 +52,11 @@ public class CatalogController {
     }
 
     @GetMapping("/dataset/{keyName}/lineage")
-    public DataSetLineageDTO getLineage(@PathVariable String keyName, Authentication authentication) {
-        return catalogService.getLineage(keyName, authentication);
+    public DataSetLineageDTO getLineage(@PathVariable String keyName,
+                                        @RequestParam(required = false) Integer upstreamDepth,
+                                        @RequestParam(required = false) Integer downstreamDepth,
+                                        Authentication authentication) {
+        return catalogService.getLineage(keyName, upstreamDepth, downstreamDepth, authentication);
     }
 
     @GetMapping("/dataset/{keyName}/constraints")
