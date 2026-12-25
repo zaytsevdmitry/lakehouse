@@ -40,6 +40,20 @@ public class DataSetLineageService {
     }
 
     public DataSetLineageDTO findLineage(String dataSetKeyName) {
+        return findLineage(dataSetKeyName, null, null);
+    }
+
+    /**
+     * Builds the directed lineage cone of {@code dataSetKeyName}: one upstream BFS
+     * that only follows {@code source -> current} edges and one downstream BFS that
+     * only follows {@code current -> receiver} edges. Keeping the two traversals
+     * separate prevents leaking into parallel branches of the graph.
+     *
+     * @param dataSetKeyName   key name of the target data set
+     * @param upstreamDepth    maximum source hops ({@code null}: unlimited, {@code 0}: disabled)
+     * @param downstreamDepth  maximum receiver hops ({@code null}: unlimited, {@code 0}: disabled)
+     */
+    public DataSetLineageDTO findLineage(String dataSetKeyName, Integer upstreamDepth, Integer downstreamDepth) {
         List<String> vertices = new ArrayList<>();
         List<DagEdgeDTO> edges = new ArrayList<>();
         if (dataSetKeyName == null) {
@@ -48,38 +62,73 @@ public class DataSetLineageService {
 
         Set<String> visitedVertices = new HashSet<>();
         Set<String> visitedEdges = new HashSet<>();
-        Deque<String> queue = new ArrayDeque<>();
-
         addVertex(vertices, visitedVertices, dataSetKeyName);
-        queue.add(dataSetKeyName);
 
-        while (!queue.isEmpty()) {
-            String current = queue.poll();
-
-            dataSetSourceRepository.findBySourceKeyName(current)
-                    .stream()
-                    .filter(dataSetSource -> dataSetSource.getDataSet() != null)
-                    .forEach(dataSetSource -> {
-                        String target = dataSetSource.getDataSet().getKeyName();
-                        addEdge(edges, visitedEdges, current, target);
-                        if (addVertex(vertices, visitedVertices, target)) {
-                            queue.add(target);
-                        }
-                    });
-
-            dataSetSourceRepository.findByDataSetKeyName(current)
-                    .stream()
-                    .filter(dataSetSource -> dataSetSource.getSource() != null)
-                    .forEach(dataSetSource -> {
-                        String source = dataSetSource.getSource().getKeyName();
-                        addEdge(edges, visitedEdges, source, current);
-                        if (addVertex(vertices, visitedVertices, source)) {
-                            queue.add(source);
-                        }
-                    });
+        if (upstreamDepth == null || upstreamDepth > 0) {
+            traverseUpstream(dataSetKeyName, upstreamDepth, vertices, visitedVertices, edges, visitedEdges);
+        }
+        if (downstreamDepth == null || downstreamDepth > 0) {
+            traverseDownstream(dataSetKeyName, downstreamDepth, vertices, visitedVertices, edges, visitedEdges);
         }
 
         return buildResult(vertices, edges);
+    }
+
+    private void traverseUpstream(String target, Integer maxDepth, List<String> vertices,
+                                  Set<String> visitedVertices, List<DagEdgeDTO> edges, Set<String> visitedEdges) {
+        Set<String> visited = new HashSet<>();
+        visited.add(target);
+        Deque<LevelNode> queue = new ArrayDeque<>();
+        queue.add(new LevelNode(target, 0));
+
+        while (!queue.isEmpty()) {
+            LevelNode current = queue.poll();
+            if (maxDepth != null && current.level() >= maxDepth) {
+                continue;
+            }
+            int nextLevel = current.level() + 1;
+            for (DataSetSource dataSetSource : dataSetSourceRepository.findByDataSetKeyName(current.key())) {
+                if (dataSetSource.getSource() == null) {
+                    continue;
+                }
+                String source = dataSetSource.getSource().getKeyName();
+                addEdge(edges, visitedEdges, source, current.key());
+                if (source != null && visited.add(source)) {
+                    addVertex(vertices, visitedVertices, source);
+                    queue.add(new LevelNode(source, nextLevel));
+                }
+            }
+        }
+    }
+
+    private void traverseDownstream(String target, Integer maxDepth, List<String> vertices,
+                                    Set<String> visitedVertices, List<DagEdgeDTO> edges, Set<String> visitedEdges) {
+        Set<String> visited = new HashSet<>();
+        visited.add(target);
+        Deque<LevelNode> queue = new ArrayDeque<>();
+        queue.add(new LevelNode(target, 0));
+
+        while (!queue.isEmpty()) {
+            LevelNode current = queue.poll();
+            if (maxDepth != null && current.level() >= maxDepth) {
+                continue;
+            }
+            int nextLevel = current.level() + 1;
+            for (DataSetSource dataSetSource : dataSetSourceRepository.findBySourceKeyName(current.key())) {
+                if (dataSetSource.getDataSet() == null) {
+                    continue;
+                }
+                String receiver = dataSetSource.getDataSet().getKeyName();
+                addEdge(edges, visitedEdges, current.key(), receiver);
+                if (receiver != null && visited.add(receiver)) {
+                    addVertex(vertices, visitedVertices, receiver);
+                    queue.add(new LevelNode(receiver, nextLevel));
+                }
+            }
+        }
+    }
+
+    private record LevelNode(String key, int level) {
     }
 
     private boolean addVertex(List<String> vertices, Set<String> visited, String vertex) {

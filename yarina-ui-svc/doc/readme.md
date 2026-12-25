@@ -14,7 +14,7 @@ The service consists of two parts:
 UI sections:
 
 - **Services** — the yarina services graph and their status (`UP`/`DOWN`) via health-check.
-- **Catalog** — the data catalog tree: sources → schemas → datasets; dataset view (model/DDL, lineage, constraints) and data source view.
+- **Catalog** — the data catalog tree: sources → schemas → datasets; dataset view (model/DDL, lineage, constraints) and data source view. The filter input stays pinned above the scrollable tree; the lineage graph is shared with the Modeller data-lineage editor (see [Data lineage](#data-lineage)).
 - **Schedules** — schedule instance runs for an interval, the schedule instance DAG.
 - **SparkJobs** — Spark submissions through `yarina-task-proxy-for-spark`: create, status, kill, kill all, clear.
 - **VCS** — the configuration GitOps synchronization log (commits) and object log of `yarina-config-svc`.
@@ -173,6 +173,32 @@ the file tree lists everything the repository (or the scoped domain subtree) con
 - rename preserves the original extension (`script.sql` stays a `.sql` file); `.tmp` files and
   `_workspace.json` are rejected as non-editable.
 
+### Data lineage
+
+The Catalog **Lineage** tab and the Modeller **Data Lineage Diagram** editor share the same
+React Flow canvas (`DataLineageCanvas`). It provides:
+
+- **Depth** (`1`, `2`, `3`, `All`; default `1`) — limits both upstream and downstream traversal.
+- **Auto layout** — `Default` (centered around the selected dataset), `Aligned (Left-to-Right)`
+  (all root datasets in the leftmost column, all leaf datasets in the rightmost column,
+  intermediates ranked by longest path), and `Reverse (Right-to-Left)` (sources on the right,
+  sinks on the left). Switching layout applies it immediately and fits the view.
+- **Upper-left info panel** — always visible. With no selection it shows `Datasets: <N>`;
+  with a dataset selected it shows the full table name
+  (`dataSource.databaseSchemaName.tableName`, falling back to the key name) and the dataset key
+  with **Copy** buttons, plus `In: X · Out: Y · Chain: Z` (direct inputs, direct outputs, and the
+  number of unique ancestors/descendants including the selected dataset).
+- **Chain highlighting** — selecting a node highlights its upstream and downstream chain
+  (accented edges, brighter nodes) and dims the rest; clicking empty canvas clears the
+  selection. Root nodes (`incoming = 0`) are amber, leaf nodes (`outgoing = 0`) are light
+  yellow; missing/center-node accents take priority.
+- **Fit view / full screen** — fit the graph to the viewport and expand the canvas over the
+  page when working with large graphs.
+
+In the Catalog, dataset metadata (including the full table name) is preloaded for graph
+vertices and cached for the lifetime of the tab. In the Modeller, metadata comes from the
+documents loaded into the workspace.
+
 ### Lineage automation in the diagram editors
 
 Two read-only workspace endpoints expose the data-set graph derived from the `DataSet`
@@ -180,16 +206,17 @@ documents currently present in the workspace:
 
 | Endpoint | Meaning |
 |---|---|
-| `GET /api/workspaces/{workspaceId}/lineage/sources?keyName=<dataSet>` | All transitive **upstream** data sets (everything that feeds the selected data set) |
-| `GET /api/workspaces/{workspaceId}/lineage/receivers?keyName=<dataSet>` | All transitive **downstream** data sets (everything the selected data set feeds) |
+| `GET /api/workspaces/{workspaceId}/lineage/sources?keyName=<dataSet>&depth=<N>` | Upstream data sets (everything that feeds the selected data set); `depth` is optional |
+| `GET /api/workspaces/{workspaceId}/lineage/receivers?keyName=<dataSet>&depth=<N>` | Downstream data sets (everything the selected data set feeds); `depth` is optional |
 
-Both walks are cycle-safe (each visited key is processed once), accept the `sources` field as
-either a map or a list, and check the viewer-level role of the domain that owns every returned
-vertex. The **Data Lineage Diagram** editor uses them for its **Add sources** / **Add
-receivers** actions: the missing nodes are added and spread in columns on the left (sources) or
-right (receivers) of the selected data set. The catalog's lineage and relations diagrams use
-the same left-to-right layered layout (upstream on the left, downstream on the right) and let
-the user drag the nodes.
+Both walks are cycle-safe (each visited key is processed once at its best level), accept the
+`sources` field as either a map or a list, and check the viewer-level role of the domain that owns
+every returned vertex. The **Data Lineage Diagram** editor uses them for its **Add sources** /
+**Add receivers** actions (using the selected `Depth`): the missing nodes are added and spread in
+columns on the left (sources) or right (receivers) of the selected data set. The catalog's
+lineage endpoint also accepts optional `upstreamDepth` / `downstreamDepth` parameters to limit
+the visible graph; the Relations tab uses its own left-to-right layered layout, and lineage nodes
+can be dragged on the canvas.
 
 ### Workspace export diagnostics
 
@@ -263,7 +290,7 @@ The service itself. Contains:
   - DTOs (`dto`): `KindSchema`, `FieldSchema`, `TreeResponse`, `FileContentResponse`, `WorkspaceResponse`, review/restore DTOs, etc.;
 - `SecurityConfig` — BFF OAuth2 login + modeller RBAC (see Security);
 - `GlobalExceptionHandler` — unified error handling;
-- the frontend (`src/main/resources/frontend`): React + Vite, including the modeller's visual editors (`ErDiagramEditor`, `DataLineageDiagramEditor`, `DagEditor` — React Flow) and a Vitest unit-test suite.
+- the frontend (`src/main/resources/frontend`): React + Vite, including the shared lineage canvas (`DataLineageCanvas`, used by Catalog `LineageTab` and the modeller's `DataLineageDiagramEditor`), the other visual editors (`ErDiagramEditor`, `DagEditor` — React Flow), and a Vitest unit-test suite.
 
 Depends on: `yarina-domain-api` (shared VCS library: `VcsClient`, its JGit implementation, credentials and per-domain spec/factory), `yarina-common` (shared constants and config DTOs used by the editors — e.g. the `YamlMetadataKind` enum covering the `ERDiagram` and `DataLineageDiagram` kinds, plus the corresponding `ERDiagramDTO` / `DataLineageDiagramDTO`), `yarina-config-rest-client`, `yarina-scheduler-rest-client`, `yarina-state-rest-client`, `yarina-task-proxy-for-spark-rest-client`, `jackson-dataformat-yaml`, `org.eclipse.jgit` (+ SSH), Spring Boot OAuth2 client and resource server.
 
@@ -273,7 +300,7 @@ Depends on: `yarina-domain-api` (shared VCS library: `VcsClient`, its JGit imple
 |---|---|---|
 | GET | `/api/catalog/tree` | Catalog tree: sources → schemas → datasets |
 | GET | `/api/catalog/dataset/{keyName}` | Dataset by key name |
-| GET | `/api/catalog/dataset/{keyName}/lineage` | Dataset lineage |
+| GET | `/api/catalog/dataset/{keyName}/lineage` | Dataset lineage (optional `upstreamDepth`, `downstreamDepth`) |
 | GET | `/api/catalog/dataset/{keyName}/constraints` | Dataset constraints |
 | GET | `/api/catalog/script/{key}` | SQL script by key |
 | GET | `/api/catalog/dataset/{keyName}/model-script` | Dataset model (DDL) |
@@ -305,8 +332,8 @@ Depends on: `yarina-domain-api` (shared VCS library: `VcsClient`, its JGit imple
 | GET | `/api/schema` | Form schemas of all configuration kinds |
 | GET | `/api/schema/{kind}` | Form schema of one configuration kind |
 | GET | `/api/workspaces/{workspaceId}/tree` | File tree of the workspace |
-| GET | `/api/workspaces/{workspaceId}/lineage/sources` | Transitive upstream data sets of `keyName` inside the workspace |
-| GET | `/api/workspaces/{workspaceId}/lineage/receivers` | Transitive downstream data sets of `keyName` inside the workspace |
+| GET | `/api/workspaces/{workspaceId}/lineage/sources` | Upstream data sets of `keyName` inside the workspace (optional `depth`) |
+| GET | `/api/workspaces/{workspaceId}/lineage/receivers` | Downstream data sets of `keyName` inside the workspace (optional `depth`) |
 | GET | `/api/workspaces/{workspaceId}/dirs` | Directory list |
 | POST | `/api/workspaces/{workspaceId}/dirs` | Create a directory |
 | POST | `/api/workspaces/{workspaceId}/dirs/move` | Move a directory |

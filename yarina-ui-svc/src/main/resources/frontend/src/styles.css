@@ -105,6 +105,68 @@ body {
   color: var(--accent);
 }
 
+.refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: #ffffff;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.refresh-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.refresh-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.refresh-btn-icon,
+.refresh-btn-spinner {
+  flex: 0 0 auto;
+}
+
+.spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.section-header h2 {
+  margin: 0;
+  padding: 0;
+  border-bottom: none;
+  font-size: 20px;
+}
+
+.tab-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
 .user-label {
   font-size: 14px;
   color: var(--text);
@@ -327,6 +389,51 @@ a {
 
 .catalog-pane--tree {
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.catalog-tree-filter {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin: 12px 12px 8px;
+}
+
+.catalog-tree-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px 12px;
+}
+
+.catalog-tree-filter .states-filter-field input {
+  width: 100%;
+}
+
+.catalog-tree-filter-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.catalog-tree-filter-actions .states-filter-button {
+  padding: 5px 12px;
+  font-size: 13px;
+  background: var(--panel);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.catalog-tree-filter-actions .states-filter-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  opacity: 1;
 }
 
 .catalog-pane--tabs {
@@ -3281,8 +3388,8 @@ a {
   overflow: hidden;
 }
 
-  .modeller .lineage-loading,
-  .modeller .lineage-empty-hint {
+  .lineage-canvas .lineage-loading,
+  .lineage-canvas .lineage-empty-hint {
   position: absolute;
   inset: 0;
   display: flex;
@@ -3295,7 +3402,7 @@ a {
   padding: 16px;
 }
 
-  .modeller .lineage-node {
+  .lineage-canvas .lineage-node {
   position: relative;
   min-width: 200px;
   max-width: 240px;
@@ -3305,25 +3412,26 @@ a {
   box-shadow: var(--shadow);
   font-size: 12px;
   overflow: hidden;
+  transition: opacity 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
-  .modeller .lineage-node--selected {
+  .lineage-canvas .lineage-node--selected {
   border-color: var(--accent-dark);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
 }
 
-  .modeller .lineage-node--missing {
+  .lineage-canvas .lineage-node--missing {
   border-color: var(--danger);
   border-style: dashed;
 }
 
-  .modeller .lineage-node-head {
+  .lineage-canvas .lineage-node-head {
   background: var(--accent);
   color: #fff;
   padding: 6px 10px;
 }
 
-  .modeller .lineage-node-title {
+  .lineage-canvas .lineage-node-title {
   font-size: 13px;
   font-weight: 600;
   overflow: hidden;
@@ -3331,15 +3439,16 @@ a {
   white-space: nowrap;
 }
 
-  .modeller .lineage-node-kind {
+  .lineage-canvas .lineage-node-kind {
   font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   opacity: 0.85;
   margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-  .modeller .lineage-node-sub {
+  .lineage-canvas .lineage-node-sub {
   font-size: 11px;
   color: var(--muted);
   margin-top: 4px;
@@ -3349,7 +3458,7 @@ a {
   white-space: nowrap;
 }
 
-  .modeller .lineage-node-warn {
+  .lineage-canvas .lineage-node-warn {
   display: inline-block;
   margin: 4px 10px 0;
   background: var(--danger);
@@ -3359,7 +3468,7 @@ a {
   font-size: 10px;
 }
 
-  .modeller .lineage-node-foot {
+  .lineage-canvas .lineage-node-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3369,11 +3478,11 @@ a {
   font-size: 11px;
 }
 
-  .modeller .lineage-node-foot .muted {
+  .lineage-canvas .lineage-node-foot .muted {
   color: var(--muted);
 }
 
-  .modeller .lineage-handle {
+  .lineage-canvas .lineage-handle {
   width: 9px;
   height: 9px;
   min-width: 9px;
@@ -3383,30 +3492,219 @@ a {
   border-radius: 50%;
 }
 
-  .modeller .lineage-node--missing .lineage-handle {
+  .lineage-canvas .lineage-node--missing .lineage-handle {
   background: var(--danger);
 }
 
-  .modeller .lineage-flow .react-flow__edge-path {
+  .lineage-canvas .lineage-flow .react-flow__edge-path {
   stroke-linecap: round;
 }
 
-  .modeller .lineage-toolbar {
+  .lineage-canvas .lineage-overlay {
   position: absolute;
   top: 10px;
   left: 12px;
   z-index: 5;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
+  max-width: min(420px, calc(100% - 24px));
+  pointer-events: none;
 }
 
-.modeller .lineage-toolbar .danger {
+  .lineage-canvas .lineage-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.lineage-canvas .lineage-toolbar .danger {
   border-color: var(--danger);
   color: var(--danger);
 }
 
-.modeller .diagram-expand {
+.lineage-canvas .lineage-depth {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.lineage-canvas .lineage-depth select {
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+}
+
+/* Root (dark amber) and leaf (light yellow) indicators. */
+.lineage-canvas .lineage-node--root .lineage-node-head {
+  background: #b45309;
+  color: #fff;
+}
+
+.lineage-canvas .lineage-node--root {
+  border-color: #92400e;
+}
+
+.lineage-canvas .lineage-node--leaf .lineage-node-head {
+  background: #fef08a;
+  color: #1f2937;
+}
+
+.lineage-canvas .lineage-node--leaf {
+  border-color: #eab308;
+}
+
+.lineage-canvas .lineage-node--center {
+  border-color: var(--up);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 25%, transparent);
+}
+
+.lineage-canvas .lineage-node--center .lineage-node-head {
+  background: var(--up);
+}
+
+.lineage-canvas .lineage-node--center .lineage-handle {
+  background: var(--up);
+}
+
+:root[data-theme='dark'] .lineage-canvas .lineage-node--center .lineage-node-head {
+  color: #052e16;
+}
+
+.lineage-canvas .lineage-node--missing,
+.lineage-canvas .lineage-node--missing.lineage-node--root,
+.lineage-canvas .lineage-node--missing.lineage-node--leaf,
+.lineage-canvas .lineage-node--missing.lineage-node--center {
+  border-color: var(--danger);
+  border-style: dashed;
+}
+
+.lineage-canvas .lineage-node--highlighted:not(.lineage-node--center):not(.lineage-node--missing) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent), var(--shadow);
+}
+
+.lineage-canvas .lineage-node--dimmed {
+  opacity: 0.25;
+}
+
+.lineage-canvas .lineage-edge--highlighted .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 2.2;
+}
+
+.lineage-canvas .lineage-edge--dimmed .react-flow__edge-path {
+  opacity: 0.15;
+}
+
+/* Fixed information card in the upper-left overlay, below the toolbar. */
+.lineage-canvas .lineage-selection-panel {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 8px 10px;
+  min-width: 180px;
+  max-width: 100%;
+  font-size: 12px;
+  pointer-events: auto;
+}
+
+.lineage-canvas .lineage-selection-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.lineage-canvas .lineage-selection-row + .lineage-selection-row {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.lineage-canvas .lineage-selection-table,
+.lineage-canvas .lineage-selection-key {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.4;
+}
+
+.lineage-canvas .lineage-selection-table {
+  font-weight: 600;
+}
+
+.lineage-canvas .lineage-selection-key {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.lineage-canvas .lineage-panel-copy {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.lineage-canvas .lineage-panel-copy:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.lineage-canvas .lineage-panel-copy:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lineage-canvas .lineage-selection-metrics {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.lineage-canvas .lineage-selection-metrics .sep {
+  opacity: 0.6;
+}
+
+.lineage-canvas .lineage-layout {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.lineage-canvas .lineage-layout select {
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.lineage-canvas .diagram-expand {
   position: absolute;
   top: 10px;
   right: 12px;

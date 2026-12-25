@@ -114,10 +114,11 @@ public class CatalogService {
         return dataSet;
     }
 
-    public DataSetLineageDTO getLineage(String keyName, Authentication authentication) {
+    public DataSetLineageDTO getLineage(String keyName, Integer upstreamDepth, Integer downstreamDepth,
+                                        Authentication authentication) {
         requireAllowed(UserContext.from(authentication), configRestClientApi.getDataSetDTO(keyName),
                 "GET /api/catalog/dataset/{keyName}/lineage");
-        return configRestClientApi.getDataSetLineageDTO(keyName);
+        return configRestClientApi.getDataSetLineageDTO(keyName, upstreamDepth, downstreamDepth);
     }
 
     public String getScript(String key) {

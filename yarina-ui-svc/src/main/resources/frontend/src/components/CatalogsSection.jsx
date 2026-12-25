@@ -1,17 +1,23 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchConstraints, fetchDataSet, fetchDataSource, fetchStates } from '../api.js';
 import LineageTab from './LineageTab.jsx';
 import ModelTab from './ModelTab.jsx';
 import RelationsTab from './RelationsTab.jsx';
+import RefreshButton from './RefreshButton.jsx';
+import useRefreshable from '../hooks/useRefreshable.js';
 
 const TREE_MIN_PERCENT = 20;
 const TREE_MAX_PERCENT = 80;
 const TREE_DEFAULT_PERCENT = 30;
 
-function TreeNode({ node, depth, selected, onSelect }) {
+function TreeNode({ node, depth, selected, onSelect, forceExpandedIds }) {
   const [expanded, setExpanded] = useState(depth === 0);
   const hasChildren = node.children && node.children.length > 0;
   const isSelected = selected && selected.nodeId === node.nodeId;
+  // While a filter is active, ancestors of matches are force-expanded so the
+  // matching nodes are visible. Manual expand/collapse still works (ORed).
+  const forceExpand = Boolean(forceExpandedIds && forceExpandedIds.has(node.nodeId));
+  const isExpanded = expanded || forceExpand;
 
   const handleClick = (e) => {
     e.stopPropagation();
@@ -32,13 +38,13 @@ function TreeNode({ node, depth, selected, onSelect }) {
         title={node.label}
       >
         <span className="tree-chevron">
-          {hasChildren ? (expanded ? '\u25BC' : '\u25B6') : ''}
+          {hasChildren ? (isExpanded ? '\u25BC' : '\u25B6') : ''}
         </span>
         <span className="tree-icon">{node.icon}</span>
         <span className="tree-label">{node.label}</span>
         {node.badge != null && <span className="tree-badge">{node.badge}</span>}
       </div>
-      {expanded &&
+      {isExpanded &&
         hasChildren &&
         node.children.map((child) => (
           <TreeNode
@@ -47,6 +53,7 @@ function TreeNode({ node, depth, selected, onSelect }) {
             depth={depth + 1}
             selected={selected}
             onSelect={onSelect}
+            forceExpandedIds={forceExpandedIds}
           />
         ))}
     </div>
@@ -213,20 +220,15 @@ function StatesTab({ dataSetKeyName }) {
   const initialDates = getInitialDates();
   const [fromDate, setFromDate] = useState(initialDates.fromDate);
   const [toDate, setToDate] = useState(initialDates.toDate);
-  const [states, setStates] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const { data, loading, error, refresh } = useRefreshable(
+    () => fetchStates(dataSetKeyName, fromDate, toDate),
+    [dataSetKeyName, fromDate, toDate],
+    { immediate: Boolean(dataSetKeyName) }
+  );
+  const states = data ?? [];
 
-  const load = () => {
-    if (!dataSetKeyName) return;
-    setLoading(true);
-    setError('');
-    fetchStates(dataSetKeyName, fromDate, toDate)
-      .then(setStates)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  };
-
+  // From/To are kept in local state, so they are preserved across refreshes;
+  // the button passes the current interval to the same fetcher (POST /api/states).
   return (
     <div className="states-tab">
       <div className="states-filter">
@@ -246,20 +248,17 @@ function StatesTab({ dataSetKeyName }) {
             onChange={(e) => setToDate(e.target.value)}
           />
         </div>
-        <button
-          className="states-filter-button"
-          onClick={load}
-          disabled={!dataSetKeyName || loading}
-        >
-          Show states
-        </button>
+        <RefreshButton
+          loading={loading}
+          onClick={refresh}
+          title="Обновить состояния"
+        />
       </div>
       {error && <div className="error-box">Error: {error}</div>}
-      {loading && <div className="empty-box">Loading...</div>}
       {!error && !loading && states.length === 0 && (
         <div className="empty-box">No states found.</div>
       )}
-      {!error && !loading && states.length > 0 && (
+      {!error && states.length > 0 && (
         <table className="states-table">
           <thead>
             <tr>
@@ -287,15 +286,17 @@ function StatesTab({ dataSetKeyName }) {
   );
 }
 
-function ColumnsTab({ dataSet }) {
+function ColumnsTab({ dataSet, loading, error }) {
   const columns = (dataSet && dataSet.columnSchema) || [];
   if (!dataSet) {
-    return <div className="empty-box">Select a table in the tree.</div>;
-  }
-  if (columns.length === 0) {
-    return <div className="empty-box">No columns found.</div>;
+    return loading ? <div className="empty-box">Loading...</div> : <div className="empty-box">Select a table in the tree.</div>;
   }
   return (
+    <div>
+      {error && <div className="error-box">Error: {error}</div>}
+      {columns.length === 0 ? (
+        <div className="empty-box">No columns found.</div>
+      ) : (
     <table className="states-table">
       <thead>
         <tr>
@@ -320,40 +321,32 @@ function ColumnsTab({ dataSet }) {
         ))}
       </tbody>
     </table>
+      )}
+    </div>
   );
 }
 
 function ConstraintsTab({ dataSetKeyName }) {
-  const [constraints, setConstraints] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!dataSetKeyName) {
-      setConstraints([]);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    fetchConstraints(dataSetKeyName)
-      .then(setConstraints)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [dataSetKeyName]);
+  const { data, loading, error, refresh } = useRefreshable(
+    () => fetchConstraints(dataSetKeyName),
+    [dataSetKeyName],
+    { immediate: Boolean(dataSetKeyName) }
+  );
+  const constraints = data ?? [];
 
   if (!dataSetKeyName) {
     return <div className="empty-box">Select a table in the tree.</div>;
   }
-  if (loading) {
-    return <div className="empty-box">Loading...</div>;
-  }
-  if (error) {
-    return <div className="error-box">Error: {error}</div>;
-  }
-  if (constraints.length === 0) {
-    return <div className="empty-box">No constraints found.</div>;
-  }
   return (
+    <div>
+      <div className="tab-toolbar">
+        <RefreshButton loading={loading} onClick={refresh} title="Обновить ограничения" />
+      </div>
+      {error && <div className="error-box">Error: {error}</div>}
+      {!loading && constraints.length === 0 && (
+        <div className="empty-box">No constraints found.</div>
+      )}
+      {constraints.length > 0 && (
     <table className="states-table">
       <thead>
         <tr>
@@ -390,18 +383,14 @@ function ConstraintsTab({ dataSetKeyName }) {
         ))}
       </tbody>
     </table>
+      )}
+    </div>
   );
 }
 
 function DatasetFields({ dataSet, loading, error }) {
-  if (loading) {
-    return <div className="empty-box">Loading...</div>;
-  }
-  if (error) {
-    return <div className="error-box">Error: {error}</div>;
-  }
   if (!dataSet) {
-    return <div className="empty-box">Select a table in the tree.</div>;
+    return loading ? <div className="empty-box">Loading...</div> : <div className="empty-box">Select a table in the tree.</div>;
   }
   const fields = [
     ['Key name', dataSet.keyName],
@@ -412,15 +401,25 @@ function DatasetFields({ dataSet, loading, error }) {
     ['Description', dataSet.description],
   ];
   return (
+    <div>
+      {error && <div className="error-box">Error: {error}</div>}
     <div className="dataset-fields">
       {fields.map(([label, value]) => (
         <Field key={label} label={label} value={value} />
       ))}
     </div>
+    </div>
   );
 }
 
-function TableTabs({ dataSet, loading, error, activeTab, onTabChange }) {
+function TableTabs({
+  dataSet,
+  loading,
+  error,
+  refreshDataSet,
+  activeTab,
+  onTabChange,
+}) {
   return (
     <div className="tabs">
       <div className="tab-list">
@@ -468,13 +467,22 @@ function TableTabs({ dataSet, loading, error, activeTab, onTabChange }) {
         </button>
       </div>
       <div className="tab-content">
+        {(activeTab === 'dataset' || activeTab === 'columns') && (
+          <div className="tab-toolbar">
+            <RefreshButton
+              loading={loading}
+              onClick={refreshDataSet}
+              title="Обновить датасет"
+            />
+          </div>
+        )}
         {activeTab === 'dataset' && (
           <DatasetFields dataSet={dataSet} loading={loading} error={error} />
         )}
         {activeTab === 'states' && (
           <StatesTab dataSetKeyName={dataSet ? dataSet.keyName : null} />
         )}
-        {activeTab === 'columns' && <ColumnsTab dataSet={dataSet} />}
+        {activeTab === 'columns' && <ColumnsTab dataSet={dataSet} loading={loading} error={error} />}
         {activeTab === 'constraints' && (
           <ConstraintsTab dataSetKeyName={dataSet ? dataSet.keyName : null} />
         )}
@@ -488,15 +496,144 @@ function TableTabs({ dataSet, loading, error, activeTab, onTabChange }) {
   );
 }
 
-export default function CatalogsSection({ catalogs, error }) {
+const EMPTY_CATALOGS = [];
+const FILTER_DEBOUNCE_MS = 200;
+
+function buildTree(rootNodes) {
+  return (rootNodes || []).map((dataSource) => ({
+    type: 'datasource',
+    keyName: dataSource.keyName,
+    nodeId: `datasource/${dataSource.keyName}`,
+    label: dataSource.keyName,
+    icon: '\u{1F5C4}\u{FE0F}',
+    badge: dataSource.badge,
+    children: (dataSource.children || []).map((schema) => ({
+      type: 'schema',
+      keyName: schema.keyName,
+      dataSourceKeyName: dataSource.keyName,
+      databaseSchemaName: schema.keyName,
+      nodeId: `datasource/${dataSource.keyName}/schema/${schema.keyName}`,
+      label: schema.keyName,
+      icon: '\u{1F4C1}',
+      badge: schema.badge,
+      children: (schema.children || []).map((table) => ({
+        type: 'table',
+        keyName: table.keyName,
+        nodeId: table.keyName,
+        label: table.tableName || table.keyName,
+        icon: '\u{1F4BE}',
+        badge: table.badge,
+        children: [],
+      })),
+    })),
+  }));
+}
+
+/**
+ * Case-insensitive substring match against a node's visible label and key name.
+ * @param {any} node
+ * @param {string} needle Lowercased, trimmed query.
+ */
+function nodeMatches(node, needle) {
+  const label = String(node.label || '').toLowerCase();
+  const key = String(node.keyName || '').toLowerCase();
+  return label.includes(needle) || key.includes(needle);
+}
+
+/**
+ * Contextual tree filter.
+ *
+ * Rules (fixed):
+ * - Empty query => original tree, no forced expansion.
+ * - Match is case-insensitive substring (trimmed).
+ * - If a node matches, it is kept together with all its ancestors and all its
+ *   descendants (a source/schema match reveals the whole branch).
+ * - If a descendant matches, its ancestors are kept and force-expanded so the
+ *   match is visible; non-matching siblings are pruned.
+ * - Original node objects are preserved (no mutation) so selection/keys stay stable.
+ *
+ * @param {any[]} nodes
+ * @param {string} query Raw query string.
+ * @returns {{ nodes: any[], forceExpandedIds: Set<string> | null, hasQuery: boolean }}
+ */
+function filterCatalogTree(nodes, query) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return { nodes, forceExpandedIds: null, hasQuery: false };
+  }
+
+  const forceExpandedIds = new Set();
+
+  const collectExpandableIds = (node) => {
+    const children = Array.isArray(node.children) ? node.children : [];
+    if (children.length > 0) {
+      forceExpandedIds.add(node.nodeId);
+      children.forEach(collectExpandableIds);
+    }
+  };
+
+  const filterNodes = (list, ancestorMatched) => {
+    const out = [];
+    for (const node of list) {
+      const selfMatched = ancestorMatched || nodeMatches(node, needle);
+      const children = Array.isArray(node.children) ? node.children : [];
+      if (selfMatched) {
+        // Keep the whole subtree when this node (or an ancestor) matches.
+        // Force-expand the whole matched branch so all descendants are visible.
+        collectExpandableIds(node);
+        out.push(node);
+        continue;
+      }
+      const filteredChildren = filterNodes(children, false);
+      if (filteredChildren.length > 0) {
+        // A descendant matched: keep this node as context and expand it.
+        forceExpandedIds.add(node.nodeId);
+        out.push({ ...node, children: filteredChildren });
+      }
+    }
+    return out;
+  };
+
+  return { nodes: filterNodes(nodes, false), forceExpandedIds, hasQuery: true };
+}
+
+export default function CatalogsSection({
+  catalogs = EMPTY_CATALOGS,
+  error,
+  loading = false,
+  onRefresh,
+  lastUpdated = null,
+}) {
   const containerRef = useRef(null);
   const [treePercent, setTreePercent] = useState(TREE_DEFAULT_PERCENT);
   const [dragging, setDragging] = useState(false);
   const [selectedNode, setSelectedNode] = useState(null);
-  const [dataSet, setDataSet] = useState(null);
-  const [dataSetError, setDataSetError] = useState('');
-  const [loadingDataSet, setLoadingDataSet] = useState(false);
   const [activeTab, setActiveTab] = useState('dataset');
+  // Client-side tree filter (no API). Query is kept across refreshes and
+  // keep-alive tab switches because CatalogsSection stays mounted.
+  const [filterQuery, setFilterQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+
+  useEffect(() => {
+    const handle = setTimeout(() => setDebouncedQuery(filterQuery), FILTER_DEBOUNCE_MS);
+    return () => clearTimeout(handle);
+  }, [filterQuery]);
+
+  // Dataset and Columns share this single fetchDataSet result/refresh,
+  // so refreshing on either tab updates both.
+  const selectedTableKey = selectedNode && selectedNode.type === 'table'
+    ? selectedNode.keyName
+    : null;
+  const {
+    data: dataSet,
+    loading: loadingDataSet,
+    error: dataSetError,
+    refresh: refreshDataSet,
+  } = useRefreshable(
+    () => fetchDataSet(selectedTableKey),
+    [selectedTableKey],
+    { immediate: Boolean(selectedTableKey) }
+  );
 
   useEffect(() => {
     if (!dragging) return;
@@ -519,65 +656,84 @@ export default function CatalogsSection({ catalogs, error }) {
   const selectNode = useCallback((node) => {
     setSelectedNode(node);
     setActiveTab('dataset');
-    if (node.type === 'table') {
-      setLoadingDataSet(true);
-      setDataSetError('');
-      fetchDataSet(node.keyName)
-        .then(setDataSet)
-        .catch((e) => setDataSetError(e.message))
-        .finally(() => setLoadingDataSet(false));
-    }
   }, []);
 
-  const buildTree = (rootNodes) =>
-    rootNodes.map((dataSource) => ({
-      type: 'datasource',
-      keyName: dataSource.keyName,
-      nodeId: `datasource/${dataSource.keyName}`,
-      label: dataSource.keyName,
-      icon: '\u{1F5C4}\u{FE0F}',
-      badge: dataSource.badge,
-      children: dataSource.children.map((schema) => ({
-        type: 'schema',
-        keyName: schema.keyName,
-        dataSourceKeyName: dataSource.keyName,
-        databaseSchemaName: schema.keyName,
-        nodeId: `datasource/${dataSource.keyName}/schema/${schema.keyName}`,
-        label: schema.keyName,
-        icon: '\u{1F4C1}',
-        badge: schema.badge,
-        children: schema.children.map((table) => ({
-          type: 'table',
-          keyName: table.keyName,
-          nodeId: table.keyName,
-          label: table.tableName || table.keyName,
-          icon: '\u{1F4BE}',
-          badge: table.badge,
-          children: [],
-        })),
-      })),
-    }));
+  const fullTree = useMemo(() => buildTree(catalogs), [catalogs]);
+  const { nodes: visibleTree, forceExpandedIds, hasQuery } = useMemo(
+    () => filterCatalogTree(fullTree, debouncedQuery),
+    [fullTree, debouncedQuery]
+  );
+
+  // When the catalog tree is refreshed, keep the selected node only if it still
+  // exists in the new tree. If it disappeared, reset selection so the right pane
+  // doesn't point to a stale/missing entity. Tabs are not auto-refreshed; the
+  // user can use each tab's Refresh button.
+  // Note: this checks the FULL (unfiltered) tree, so an active filter never
+  // resets the selection — the node just becomes hidden until the filter clears.
+  useEffect(() => {
+    if (!selectedNode) return;
+    const exists = (list) =>
+      list.some((n) => n.nodeId === selectedNode.nodeId || (n.children && exists(n.children)));
+    if (!exists(fullTree)) {
+      setSelectedNode(null);
+    }
+  }, [fullTree, selectedNode]);
 
   return (
     <section className="section">
-      <h2>Catalog</h2>
+      <div className="section-header">
+        <h2>Catalog</h2>
+        <RefreshButton loading={loading} onClick={onRefresh} lastUpdated={lastUpdated} />
+      </div>
       {error && <div className="error-box">Error: {error}</div>}
-      {!error && catalogs.length === 0 && (
+      {!error && catalogs.length === 0 && !loading && (
         <div className="empty-box">No catalogs found.</div>
       )}
-      {!error && catalogs.length > 0 && (
+      {!error && catalogs.length === 0 && loading && (
+        <div className="empty-box">Loading...</div>
+      )}
+      {catalogs.length > 0 && (
         <div className="catalogs-layout" ref={containerRef}>
           <div className="catalog-pane catalog-pane--tree" style={{ width: `${treePercent}%` }}>
-            <div className="tree">
-              {buildTree(catalogs).map((node) => (
-                <TreeNode
-                  key={node.nodeId}
-                  node={node}
-                  depth={0}
-                  selected={selectedNode}
-                  onSelect={selectNode}
+            <div className="catalog-tree-filter">
+              <div className="states-filter-field">
+                <label htmlFor="catalog-tree-filter-input">Filter</label>
+                <input
+                  id="catalog-tree-filter-input"
+                  type="search"
+                  value={filterQuery}
+                  placeholder="Search by name"
+                  onChange={(e) => setFilterQuery(e.target.value)}
                 />
-              ))}
+              </div>
+              <div className="catalog-tree-filter-actions">
+                <button
+                  type="button"
+                  className="states-filter-button"
+                  onClick={() => setFilterQuery('')}
+                  disabled={!filterQuery}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+            <div className="catalog-tree-scroll">
+              {hasQuery && visibleTree.length === 0 ? (
+                <div className="empty-box">No matches for &quot;{filterQuery.trim()}&quot;.</div>
+              ) : (
+                <div className="tree">
+                  {visibleTree.map((node) => (
+                    <TreeNode
+                      key={node.nodeId}
+                      node={node}
+                      depth={0}
+                      selected={selectedNode}
+                      onSelect={selectNode}
+                      forceExpandedIds={forceExpandedIds}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           </div>
           <div
@@ -600,6 +756,7 @@ export default function CatalogsSection({ catalogs, error }) {
                 dataSet={dataSet}
                 loading={loadingDataSet}
                 error={dataSetError}
+                refreshDataSet={refreshDataSet}
                 activeTab={activeTab}
                 onTabChange={setActiveTab}
               />

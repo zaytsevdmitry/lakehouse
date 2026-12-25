@@ -42,6 +42,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -119,6 +120,16 @@ public class EditorService {
      */
     public List<FileContentResponse> lineageSources(String workspaceId, String keyName,
                                                     Authentication authentication) {
+        return lineageSources(workspaceId, keyName, null, authentication);
+    }
+
+    /**
+     * Resolves upstream data sets of {@code keyName} with an optional step limit.
+     *
+     * @param depth maximum number of {@code sources} hops; {@code null} means unlimited
+     */
+    public List<FileContentResponse> lineageSources(String workspaceId, String keyName, Integer depth,
+                                                    Authentication authentication) {
         UserContext user = UserContext.from(authentication);
         Workspace workspace = requireOwnWorkspace(workspaceId, user);
         String targetKey = requireKeyName(keyName);
@@ -128,29 +139,38 @@ public class EditorService {
             throw new NotFoundException("Data set not found: " + targetKey);
         requireViewer(user, domainOf(workspace, target.path()));
 
-        Set<String> visited = new LinkedHashSet<>();
-        visited.add(targetKey);
+        // Best (shortest) level at which each key has been reached. Re-visiting a key on a
+        // strictly shorter branch keeps depth limits accurate without looping on cycles.
+        Map<String, Integer> bestLevel = new HashMap<>();
+        bestLevel.put(targetKey, 0);
+        Set<String> included = new LinkedHashSet<>();
         List<FileContentResponse> result = new ArrayList<>();
-        collectSources(targetKey, index, visited, result, workspace, user);
+        collectSources(targetKey, 0, depth, index, bestLevel, included, result, workspace, user);
         return result;
     }
 
-    private void collectSources(String keyName, Map<String, DatasetDocument> index,
-                                Set<String> visited, List<FileContentResponse> result,
-                                Workspace workspace, UserContext user) {
+    private void collectSources(String keyName, int level, Integer depth, Map<String, DatasetDocument> index,
+                                Map<String, Integer> bestLevel, Set<String> included,
+                                List<FileContentResponse> result, Workspace workspace, UserContext user) {
+        if (depth != null && level >= depth)
+            return;
         DatasetDocument document = index.get(keyName);
         if (document == null)
             return;
+        int nextLevel = level + 1;
         for (String sourceKey : sourceKeys(document.doc())) {
-            if (!visited.add(sourceKey))
+            Integer previous = bestLevel.get(sourceKey);
+            if (previous != null && previous <= nextLevel)
                 continue;
+            bestLevel.put(sourceKey, nextLevel);
             DatasetDocument source = index.get(sourceKey);
             if (source == null)
                 continue;
             if (!canView(workspace, source.path(), user))
                 continue;
-            result.add(toResponse(source));
-            collectSources(sourceKey, index, visited, result, workspace, user);
+            if (included.add(sourceKey))
+                result.add(toResponse(source));
+            collectSources(sourceKey, nextLevel, depth, index, bestLevel, included, result, workspace, user);
         }
     }
 
@@ -160,6 +180,16 @@ public class EditorService {
      * Every discovered receiver is returned exactly once.
      */
     public List<FileContentResponse> lineageReceivers(String workspaceId, String keyName,
+                                                      Authentication authentication) {
+        return lineageReceivers(workspaceId, keyName, null, authentication);
+    }
+
+    /**
+     * Resolves downstream data sets of {@code keyName} with an optional step limit.
+     *
+     * @param depth maximum number of consumer hops; {@code null} means unlimited
+     */
+    public List<FileContentResponse> lineageReceivers(String workspaceId, String keyName, Integer depth,
                                                       Authentication authentication) {
         UserContext user = UserContext.from(authentication);
         Workspace workspace = requireOwnWorkspace(workspaceId, user);
@@ -178,12 +208,15 @@ public class EditorService {
 
         Set<String> visited = new LinkedHashSet<>();
         visited.add(targetKey);
-        Deque<String> queue = new ArrayDeque<>();
-        queue.add(targetKey);
+        Deque<LevelKey> queue = new ArrayDeque<>();
+        queue.add(new LevelKey(targetKey, 0));
         List<FileContentResponse> result = new ArrayList<>();
         while (!queue.isEmpty()) {
-            String key = queue.removeFirst();
-            for (String receiverKey : reverse.getOrDefault(key, List.of())) {
+            LevelKey current = queue.removeFirst();
+            if (depth != null && current.level() >= depth)
+                continue;
+            int nextLevel = current.level() + 1;
+            for (String receiverKey : reverse.getOrDefault(current.key(), List.of())) {
                 if (!visited.add(receiverKey))
                     continue;
                 DatasetDocument receiver = index.get(receiverKey);
@@ -191,10 +224,13 @@ public class EditorService {
                     continue;
                 if (canView(workspace, receiver.path(), user))
                     result.add(toResponse(receiver));
-                queue.addLast(receiverKey);
+                queue.addLast(new LevelKey(receiverKey, nextLevel));
             }
         }
         return result;
+    }
+
+    private record LevelKey(String key, int level) {
     }
 
     private Map<String, DatasetDocument> dataSetIndex(String workspaceId) {

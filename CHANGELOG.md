@@ -13,6 +13,11 @@
 #### Utilities
 - `.utils/kafka/topic-get-groups.bash` — helper that lists consumer groups of a Kafka `broker` container.
 
+#### Data lineage UI and BFF (`yarina-ui-svc`)
+- Catalog and Modeller data-lineage views now share `DataLineageCanvas`: depth selector (`1`/`2`/`3`/`All`), three auto-layout modes (`Default`, `Aligned (Left-to-Right)`, `Reverse (Right-to-Left)`), `Fit view`, full-screen expand, always-visible upper-left info panel (datasets count or full table name/key with Copy and `In/Out/Chain` metrics), chain highlighting, and root/leaf node colors.
+- Catalog `Lineage` preloads dataset metadata for graph vertices with a component-level cache and in-flight dedup so full table names and selection metrics are shown immediately; lineage BFF endpoints accept `upstreamDepth`/`downstreamDepth` (catalog) and `depth` (workspace sources/receivers, level-tracked cycle-safe traversal with `canView` checks).
+- Updated `yarina-ui-svc` EN/RU READMEs and frontend architecture docs; frontend tests extended for the lineage canvas, catalog tabs and section.
+
 ### Changed
 
 - **REST client**: `RestClientHelper` retries failed calls up to 5 times with a linearly increasing delay (1s, 2s, ...). Server errors (5xx) and `ResourceAccessException` (connectivity failures) are retried; 4xx responses are not.
@@ -24,6 +29,7 @@
   - Helm charts no longer hardcode `appVersion` or a default `global.yarinaVersion`; templates require `global.yarinaVersion` and use it for image tags, jar names and version labels.
   - Docker build scripts source the root `.env`, and `LH_VERSION` was removed everywhere. The `yarina-spark-aws` build passes `YARINA_VERSION` as a build arg; its Dockerfile uses it in `ADD` / `LABEL`.
   - Compose demo: all 21 Yarina image tags and jar versions are interpolated from `YARINA_VERSION` with a fail-fast `${YARINA_VERSION:?...}` check; `demo/compose/.env` is a symlink to `../../.env` and the install README documents the new flow.
+- **Catalog UI (`yarina-ui-svc`)**: the tree filter is pinned above a scrollable tree container so it stays visible while browsing long catalogs.
 
 ### Removed
 

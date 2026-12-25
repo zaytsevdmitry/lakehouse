@@ -106,12 +106,14 @@ src/main/resources/frontend
     ├── styles.css          # global CSS: tokens (CSS custom properties),
     │                       #       all component styles (~3.3k lines)
     ├── hooks
-    │   └── useResizableSplit.js   # shared drag-to-resize splitter behaviour
+    │   ├── useResizableSplit.js   # shared drag-to-resize splitter behaviour
+    │   └── useRefreshable.js      # refresh button state/lock helper
     └── components
         ├── ServicesSection.jsx    # service graph (React Flow) + status cards
         ├── CatalogsSection.jsx    # catalog tree (recursive TreeNode) + tabs
         │                          #   pane (dataset / states / columns /
-        │                          #   constraints / lineage / model / relations)
+        │                          #   constraints / lineage / model / relations);
+        │                          #   pinned filter above scrollable tree
         ├── SchedulesSection.jsx   # schedule names + runs + PipelineSection
         ├── SparkJobsSection.jsx   # Spark submissions list + details + actions
         ├── VcsSection.jsx         # VCS sync log + object log (uses
@@ -125,22 +127,26 @@ src/main/resources/frontend
         ├── AdminView.jsx          # admin content: all workspaces, cleanup TTL, logs
         ├── FormEditor.jsx         # schema-driven form renderer for config docs
         ├── ErDiagramEditor.jsx    # ER-diagram visual editing (React Flow)
-        ├── DataLineageDiagramEditor.jsx  # data-lineage diagram editing
-        │                          #   (React Flow; on-canvas Add/Edit/Remove,
-        │                          #   Add sources/receivers, picker/confirm
-        │                          #   modals, left/right auto-layout,
-        │                          #   full-screen toggle)
+        ├── DataLineageDiagramEditor.jsx  # modeller data-lineage adapter over
+        │                          #   DataLineageCanvas (edit mode)
+        ├── DataLineageCanvas.jsx  # shared React Flow data-lineage renderer:
+        │                          #   toolbar (depth/auto-layout/fit/fullscreen),
+        │                          #   selection panel + metrics/copy,
+        │                          #   chain highlight, root/leaf styling,
+        │                          #   Default/Aligned/Reverse layout
         ├── DagEditor.jsx          # generic DAG visual editing (React Flow)
         ├── Pickers.jsx            # reference pickers (data set / script / DS…)
         ├── CodeEditor.jsx         # lightweight code editor w/ syntax highlight
         ├── Modal.jsx              # shared modal shell
+        ├── RefreshButton.jsx      # shared refresh control
         ├── PipelineSection.jsx    # schedule-instance DAG (acts + nested tasks)
-        ├── LineageTab.jsx         # dataset lineage graph (React Flow)
+        ├── LineageTab.jsx         # Catalog lineage adapter over
+        │                          #   DataLineageCanvas (view mode, depth,
+        │                          #   metadata preload/cache)
         ├── ModelTab.jsx           # model scripts w/ syntax highlighting
         ├── RelationsTab.jsx       # ER-diagram view (React Flow)
-        └── __tests__/             # Vitest unit tests for the modeller
-                                   #   (DataLineageDiagramEditor 33, EditorView 8,
-                                   #   FormEditor 7, WorkspacePicker 8) — see §7
+        └── __tests__/             # Vitest/RTL unit tests (catalog, modeller,
+                                   #   lineage canvas, refresh) — see §7
 ```
 
 Purpose of each folder/file:
@@ -152,8 +158,9 @@ Purpose of each folder/file:
   plus a test folder `__tests__/` for it. No `context/`,
   `services/`, `utils/`, `types/` folders exist; equivalent logic lives inline
   in the components.
-- **`hooks/`** — extracted reusable UI behaviour; currently a single
-  `useResizableSplit` hook (drag-to-resize panes, `horizontal`/`vertical`).
+- **`hooks/`** — extracted reusable UI behaviour:
+  `useResizableSplit` (drag-to-resize panes, `horizontal`/`vertical`) and
+  `useRefreshable` (shared refresh/loading state guard used by refresh controls).
 - **`yaml.js`** — dependency-free YAML subset parser/serializer built for
   yarina configuration documents (maps, lists, scalars, quoted strings,
   indent nesting, `|`/`|-`/`|+` block scalars). Comments are dropped; the
@@ -188,7 +195,9 @@ Scopes and responsibilities:
     Modelling section and auto-open a workspace.
 - **Section-level** — each `*Section` holds its own data, filters and UI
   flags:
-  - `CatalogsSection` (`selectedNode`, `dataSet`, `activeTab`, …);
+  - `CatalogsSection` (`selectedNode`, `dataSet`, `activeTab`, …); the left
+    catalog pane keeps the filter input fixed above a scrollable tree
+    (`.catalog-tree-scroll`) so long trees do not move the filter out of view.
   - `SchedulesSection`, `SparkJobsSection`, `VcsSection` (listed in
     `state-management.puml`);
   - `ModellerSection` —   `profile` (from `/api/user`), `openWorkspace`,
@@ -206,6 +215,24 @@ Scopes and responsibilities:
   `DagEditor`
   (`SchemaService`'s per-kind schemas inflate `FormEditor`'s form model; the
   graph editors derive their node/edge lists from `doc`).
+- **Data lineage canvas** — `DataLineageCanvas` is the shared React Flow renderer
+  used by `LineageTab` (catalog, read-only) and `DataLineageDiagramEditor`
+  (modeller, edit). It owns canvas UI state: selected node key, `upstream`/`downstream`
+  depth, auto-layout mode (`default` / `aligned` / `reverse`), full-screen flag,
+  and computed chain highlight (`upstream`/`downstream` BFS over visible edges).
+  Node ids are normalized (`node:<key>` in catalog, `<key>` in modeller) so
+  selection/fit/highlight work in both modes. The upper-left overlay panel is
+  always visible: without selection it shows `Datasets: <N>`; with selection it
+  shows full table name (`dataSource.databaseSchemaName.tableName`, fallback
+  `keyName`) and `keyName` with copy actions plus metrics
+  `In/Out/Chain` (`upstreamCount`, `downstreamCount`, unique ancestor+descendant
+  chain count including selected).
+- **Lineage metadata** — `LineageTab` preloads DataSet metadata for graph vertices
+  via `fetchDataSet` + `Promise.allSettled`, deduping in-flight requests and
+  caching results in a ref (`metadataCache`) for the component lifetime; selection
+  also triggers metadata load. `DataLineageDiagramEditor` passes metadata from its
+  own `dsByKey` map. Metadata is supplied as props (`metadataByKey`/
+  `metadataLoadingByKey`) and is not written into node positions.
 - **Diagram editors** — `ErDiagramEditor` and `DataLineageDiagramEditor`
   additionally own the loaded referenced DataSet documents and their dialog
   state: `dsByKey`/`dsByPath`, `loading`, `selectedKeyName`/`selectedNodeId`,
@@ -303,15 +330,20 @@ sections render in `.error-box` blocks.
   the node is refreshed from the server (`reloadOne`).
 - **Recursive lineage expansion** — `DataLineageDiagramEditor`'s
   `Add sources`/`Add receivers` actions call
-  `GET /api/workspaces/{id}/lineage/sources?keyName=…` or
-  `.../lineage/receivers?keyName=…` for the selected node. The BFF walks the
-  workspace's DataSet `sources` declarations recursively (DFS for sources, BFS
-  for receivers), drops duplicates/cycles, filters documents by domain
-  visibility and returns a flat `FileContentResponse[]`. The editor parses the
-  returned YAML, merges the documents into `dsByKey`, and calls
-  `onChange(addLineageDatasets(doc, keys, distributeLineagePositions(...)))`;
+  `GET /api/workspaces/{id}/lineage/sources?keyName=…&depth=…` or
+  `.../lineage/receivers?keyName=…&depth=…` for the selected node. The BFF walks
+  the workspace's DataSet `sources` declarations with depth-limited traversal
+  (DFS for sources, BFS for receivers), drops duplicates/cycles, filters
+  documents by domain visibility and returns a flat `FileContentResponse[]`.
+  The editor parses the returned YAML, merges the documents into `dsByKey`, and
+  calls `onChange(addLineageDatasets(doc, keys, distributeLineagePositions(...)))`;
   sources are laid out in a column left of the selected node and receivers in a
   column to its right, centered vertically.
+- **Catalog lineage (read-only)** — `LineageTab` loads graph edges via
+  `fetchLineage(keyName, { upstreamDepth, downstreamDepth })` (`GET /api/catalog/dataset/{key}/lineage?upstreamDepth=…&downstreamDepth=…`).
+  After the graph loads, it preloads DataSet metadata for visible vertices with
+  `fetchDataSet` (`Promise.allSettled`, component-level cache + in-flight dedup)
+  so the shared canvas can render full table names and the selection panel.
 
 **Dev-mode proxying.** `vite.config.js` proxies `/api` → `http://localhost:8091`
 so the dev server talks to the BFF exactly like production.
@@ -324,14 +356,15 @@ Backend endpoints consumed (all relative, proxied by the BFF):
 |---|---|---|
 | Catalog | `fetchCatalogTree` | `GET /api/catalog/tree` |
 | Catalog | `fetchDataSet` / `fetchDataSource` | `GET /api/catalog/dataset/{key}` / `.../datasource/{key}` |
-| Catalog | `fetchLineage`, `fetchConstraints`, `fetchScript`, `fetchDataSetModelScript` | `GET /api/catalog/...` |
+| Catalog | `fetchLineage` | `GET /api/catalog/dataset/{key}/lineage?upstreamDepth=&downstreamDepth=` (depth optional) |
+| Catalog | `fetchConstraints`, `fetchScript`, `fetchDataSetModelScript` | `GET /api/catalog/...` |
 | Catalog | `fetchStates` | `POST /api/states` |
 | Schedules | `fetchSchedules`, `fetchScheduleHeaders`, `fetchScheduleInstanceDAG` | `/api/schedules*` |
 | Services | `fetchServices`, `fetchServiceEdges`, `fetchServiceVertices` | `/api/services*` |
 | Spark | `fetchSparkSubmissions`, `createSparkSubmission`, `fetchSparkStatus`, `killSparkSubmission`, `killAllSparkSubmissions`, `clearSparkCompleted`, `fetchSparkProperties` | `/api/spark-proxy/*` |
 | VCS | `fetchVcsSyncLogs`, `fetchVcsObjectLogs` | `/api/vcs/logs`, `/api/vcs/objects` (both filterable by `domainKeyName`) |
 | User | `fetchCurrentUser`, `logout` | `GET /api/user`, `POST /logout` |
-| Modeller | `api()` calls in `WorkspacePicker` / `EditorView` / `DataLineageDiagramEditor` / `AdminView` | `GET /api/vcs/workspaces`, `/api/vcs/branches`, `GET/POST/DELETE /api/vcs/workspace[/{id}]`, `POST /api/vcs/branch`, `POST /api/vcs/review/{id}`, `POST /api/vcs/workspace/{id}/restore`, `GET /api/schema[/{kind}]`, `/api/workspaces/{id}/tree|dirs|files`, `GET /api/workspaces/{id}/lineage/sources?keyName=…`, `GET /api/workspaces/{id}/lineage/receivers?keyName=…`, `POST /api/workspaces/{id}/files(rename|move)`, `POST /api/workspaces/{id}/dirs(move)`, `/api/workspace/admin/workspaces`, `/api/workspace/admin/settings/cleanup-ttl-hours`, `/api/workspace/admin/sync-logs` |
+| Modeller | `api()` calls in `WorkspacePicker` / `EditorView` / `DataLineageDiagramEditor` / `AdminView` | `GET /api/vcs/workspaces`, `/api/vcs/branches`, `GET/POST/DELETE /api/vcs/workspace[/{id}]`, `POST /api/vcs/branch`, `POST /api/vcs/review/{id}`, `POST /api/vcs/workspace/{id}/restore`, `GET /api/schema[/{kind}]`, `/api/workspaces/{id}/tree|dirs|files`, `GET /api/workspaces/{id}/lineage/sources?keyName=…&depth=…`, `GET /api/workspaces/{id}/lineage/receivers?keyName=…&depth=…`, `POST /api/workspaces/{id}/files(rename|move)`, `POST /api/workspaces/{id}/dirs(move)`, `/api/workspace/admin/workspaces`, `/api/workspace/admin/settings/cleanup-ttl-hours`, `/api/workspace/admin/sync-logs` |
 
 ---
 
@@ -361,34 +394,36 @@ Modules. Reusability is a simple **component decomposition**:
     described by a `KindSchema` (`GET /api/schema`) and `FormEditor` renders
     scalar fields, lists/objects, code (`code` type), and named-item pickers
     from that schema, producing/updating the same `doc` object.
-  - `ErDiagramEditor` / `DataLineageDiagramEditor` / `DagEditor` — graph
-    editors built on React Flow that translate the YAML document to/from
-    nodes+edges. The diagram editors share an **on-canvas toolbar**
-    (top-left `Add`/`Edit`/`Remove`), a data-set **reference picker**
-    (`DataSetKeyPickerModal`), a remove **confirmation modal**, an **in-modal
-    edit form** (form/YAML, reusing `FormEditor`) and a **full-screen expand
-    toggle** (`<-->`/`>-<`, class `.diagram-expand` + `.diagram-fullscreen`
-    overlay on the host). `DataLineageDiagramEditor` extends its toolbar with
-    `Add sources`/`Add receivers`: each action loads the recursively related
-    data sets from the BFF and appends them in one left/right column around the
-    selected node, using the fixed layout metrics `NODE_WIDTH = 220`,
-    `NODE_HEIGHT = 110`, `NODE_GAP_X = 90`, `NODE_GAP_Y = 36`. Both buttons are
-    enabled only when a placed DataSet node is selected and the lineage request
-    is not already running. `DagEditor` is a generic node/edge editor driven by
-    `nodeField`/`edgeField` props.
+  - `ErDiagramEditor` / `DataLineageCanvas` / `DataLineageDiagramEditor` /
+    `DagEditor` — graph editors built on React Flow that translate documents
+    to/from nodes+edges. `DataLineageCanvas` is the shared data-lineage renderer
+    (used by Catalog `LineageTab` and modeller `DataLineageDiagramEditor`) and
+    provides: depth select (`Depth`, `1`/`2`/`3`/`All`, default `1`, shared for
+    upstream and downstream),
+    `Auto layout` (`Default`, `Aligned (Left-to-Right)`, `Reverse (Right-to-Left)`),
+    `Fit view`, optional full-screen toggle, an always-visible upper-left
+    selection/info panel (datasets count or selected table/key/copy/metrics),
+    chain highlighting (upstream/downstream BFS, dimming non-chain nodes/edges),
+    and root/leaf coloring by in/out degree. `DataLineageDiagramEditor` adds
+    edit actions on top (`Add`/`Edit`/`Remove`, `Add sources`/`Add receivers`
+    with selected depth) plus picker/confirm/edit modals; `Add sources`/`Add receivers`
+    append related datasets left/right of the selected node using fixed layout
+    metrics (`NODE_WIDTH=220`, `NODE_HEIGHT=110`, `NODE_GAP_X=90`, `NODE_GAP_Y=36`).
+    `ErDiagramEditor` keeps its own on-canvas toolbar/edit modals; `DagEditor`
+    is a generic node/edge editor driven by `nodeField`/`edgeField` props.
 - **Graph/diagram views** — use **React Flow (`@xyflow/react` v12)** with
   custom node types:
   - `ServiceNode` (ServicesSection) — status-colored `UP`/`DOWN` node;
   - `PipelineActNode` / `PipelineTaskNode` (PipelineSection) — activity
     containers with nested task tiles (`parentId` + `extent: 'parent'`);
-  - `LineageNode` (LineageTab) — colored center node vs. side nodes;
+  - `LineageNode` (`DataLineageCanvas`) — shared catalog/modeller lineage node:
+    full table name + optional `keyName`, selection/root/leaf/missing/center
+    accents, four handles (left/right, each source+target) for both layout
+    directions.
   - `EntityNode` (RelationsTab) — ER entity card with columns and handles on
-    all four sides;
-  - `LineageNode` (`DataLineageDiagramEditor`) — data-lineage node whose
-    arrows are derived from each placed data set's `sources` map (missing
-    sources render as dashed "missing" nodes);
-  - `ErDiagramEditor`/`DataLineageDiagramEditor`/`DagEditor` reuse flow nodes
-    with entity/edge handles for visual editing of ER, data-lineage and DAG
+    all four sides.
+  - `ErDiagramEditor`/`DataLineageCanvas`/`DagEditor` reuse flow nodes with
+    entity/edge handles for visual editing of ER, data-lineage and DAG
     documents.
 
 **Styling approach: global `styles.css` (~3.3k lines).** Layout is driven by CSS
@@ -521,7 +556,8 @@ with `props`/state instead of `hidden`:
 
 - **CatalogsSection** — `TableTabs` switches among Dataset / States / Columns
   / Constraints / Lineage / Model / Relations; the tree selection resets
-  `activeTab` to `'dataset'`.
+  `activeTab` to `'dataset'`. The left filter is pinned above the scrollable
+  tree so it stays visible while browsing long catalogs.
 - **ModelTab** — vertical tab rail toggles Scripts / Complete.
 - **VcsSection** — VCSLog / VCSObjectsSearch tabs.
 - **ModellerSection** — the `tabbed` header with My workspaces / Admin is
@@ -571,7 +607,7 @@ by a global role.
 | Module format / target | ESM (`"type": "module"`), Vite default targets |
 | Language | **JavaScript (JSX)** — no TypeScript |
 | Linting / formatting | **None configured** (no ESLint, no Prettier, no `lint` script) |
-| Tests | **Vitest 3 + React Testing Library** (jsdom): `npm test` runs `vitest run`; configured in the `test` block of `vite.config.js` (`globals`, `environment: 'jsdom'`, `setupFiles: ['./test/setup.js']`, `include: src/**/*.test.{js,jsx}`). The current suite (56 tests) covers `DataLineageDiagramEditor` (33 tests: graph translation, position persistence, drag, Add/Edit/Remove + modal flows, full-screen toggle, Add sources/Add receivers enablement, recursive lineage loading and left/right auto-layout), `FormEditor` (7 tests: source-map key selection across document switches, stale-key guards, remove/edit enablement, per-instance tab reset), `EditorView` (8 tests, incl. folder creation at the domain root, file move-to-domain-root, the multi-domain leave-on-review flow, the per-domain `readOnly` switch, dual `CONTROL`+`EDITOR` staying editable, and resetting a stale source-map key when another data set is opened) and `WorkspacePicker` (8 tests, incl. per-domain branch preselection and the `New branch` enable/disable by the `editor` capability, including dual `CONTROL`+`EDITOR`). `test/setup.js` polyfills the browser APIs React Flow needs in jsdom (ResizeObserver, `DOMMatrixReadOnly`, pointer capture, `getBoundingClientRect`, `offsetWidth/Height`). |
+| Tests | **Vitest 3 + React Testing Library** (jsdom): `npm test` runs `vitest run`; configured in the `test` block of `vite.config.js` (`globals`, `environment: 'jsdom'`, `setupFiles: ['./test/setup.js']`, `include: src/**/*.test.{js,jsx}`). The suite covers the modeller and catalog UI, including `DataLineageCanvas` (selection panel/metrics, root/leaf, chain highlight, Default/Aligned/Reverse layout), `DataLineageDiagramEditor` (graph translation, position persistence, add/edit/remove, depth-aware sources/receivers expansion), `CatalogDiagramTabs`/`LineageTab` integration (depth, metadata preload, layout modes), `CatalogsSection` (tree filter + pinned filter layout), `FormEditor`, `EditorView`, `WorkspacePicker`, and refresh controls. `test/setup.js` polyfills the browser APIs React Flow needs in jsdom (ResizeObserver, `DOMMatrixReadOnly`, pointer capture, `getBoundingClientRect`, `offsetWidth/Height`). |
 | Package manager | npm (`package.json` + `package-lock.json`) |
 
 Scripts: `dev` (`vite`), `build` (`vite build`), `preview` (`vite preview`),
@@ -606,18 +642,15 @@ Priorities for refactoring before the application scales:
    round-trip arbitrary documents. The backend re-validates everything, so the
    risk is bounded, but a real `js-yaml` (or a backend round-trip endpoint)
    would make the editor lossless and future-proof.
-2. **Automated verification is concentrated in the modeller.** A Vitest + React
-   Testing Library suite guards `DataLineageDiagramEditor` (graph↔doc
-   translation, drag persistence, Add/Edit/Remove modal flows, recursive
-   Add sources/Add receivers and auto-layout), `FormEditor` (source-map key
-   selection and stale-key guards), `WorkspacePicker` (per-domain branch
-   preselection), plus initial coverage of `EditorView`, which is where the
-   multi-domain workspace logic lives. The rest of the app — `ErDiagramEditor`,
-   `DagEditor`, the section switcher, the review flow — still has no lint, no
-   type check and no tests; the regression net for those surfaces is a manual
-   browser session. Minimum viable step: add ESLint + extend the RTL suite to
-   the remaining modeller editors and save/restore flow; later a Playwright
-   suite for the section switcher and the full editor workflow.
+2. **Automated verification is still partial.** A Vitest + React Testing Library
+   suite covers the shared lineage canvas/modeller lineage adapters, catalog
+   lineage tabs/section behavior, form/editor/workspace-picker flows, and
+   refresh controls. The rest of the app — `ErDiagramEditor`, `DagEditor`,
+   Services/Schedules/Spark/VCS sections, the section switcher, and full
+   save/review flows — still has limited or no automated coverage; there is also
+   no lint and no type check. Minimum viable step: add ESLint + extend the RTL
+   suite to remaining editors/sections and save/restore flows; later a
+   Playwright suite for the section switcher and the full editor workflow.
 3. **No TypeScript.** All state flows through dynamic JS objects and props
    (`doc` from `parseYaml`, `KindSchema.fields`, `profile`, `WorkspaceResponse`)
    whose shapes are only documented implicitly. Typing `api.js` responses,
@@ -640,11 +673,11 @@ Priorities for refactoring before the application scales:
 6. **Layout & graph-layout logic still duplicated.** `hooks/useResizableSplit`
    now covers the VCS and modeller UIs, but `CatalogsSection`,
    `SchedulesSection`, `SparkJobsSection` and `PipelineSection` still
-   re-implement the splitter inline. Likewise the layered-graph layout
-   algorithm exists in `ServicesSection`, `PipelineSection` (`computeLayers`)
-   and the modeller `DagEditor`/`ErDiagramEditor`/`DataLineageDiagramEditor`
-   (the latter also owns the dedicated `distributeLineagePositions` column
-   layout) — unify into a single graph-layout utility.
+   re-implement the splitter inline. Data-lineage layout is now centralized in
+   `DataLineageCanvas` (`Default`/`Aligned`/`Reverse`), but layered/graph layout
+   algorithms still exist separately in `ServicesSection`, `PipelineSection`
+   (`computeLayers`) and modeller `DagEditor`/`ErDiagramEditor` — unify where
+   semantics match into a shared graph-layout utility.
 7. **Mixed imperatives inside components.** `FormEditor` (~1.3k lines) and
    `EditorView` (~1k lines) mix data fetching, complex forms, graph building
    and dialogs in one file. Splitting each into *container/hook + view +
@@ -653,11 +686,12 @@ Priorities for refactoring before the application scales:
 8. **No caching of heavy catalog/graph data.** Every dataset selection
    re-fetches the dataset and (in `RelationsTab`) its neighbors;
    schedules/pipeline re-fetch per run selection; `EditorView` builds its
-   picker providers by re-reading workspace documents per open. Each
-   `Add sources`/`Add receivers` click also invokes a backend lineage endpoint
-   that re-scans and re-parses every YAML file in the workspace before the
-   frontend re-fetches the discovered documents, so expansion cost grows with
-   workspace size. A small keyed cache in the API layer (and an index/cache
+   picker providers by re-reading workspace documents per open. `LineageTab`
+   keeps only a component-level metadata cache for the current canvas session.
+   Each `Add sources`/`Add receivers` click also invokes a backend lineage
+   endpoint that re-scans and re-parses every YAML file in the workspace before
+   the frontend re-fetches the discovered documents, so expansion cost grows
+   with workspace size. A small keyed cache in the API layer (and an index/cache
    inside `EditorService` for lineage scans) would cut repeated network and
    parse chatter.
 9. **Error handling is per-component and duplicated.** `api()` normalizes the
