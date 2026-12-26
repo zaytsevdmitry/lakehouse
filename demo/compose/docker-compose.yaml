@@ -470,7 +470,7 @@ services:
       "-Dyarina.client.rest.state.server.url=http://yarina-state-svc:8084",
       "-Dyarina.task-executor.scheduled.task.kafka.consumer.properties.group.id=spark-cluster",
       "-Dyarina.task-executor.service.id=spark-exec-1",
-      "-Dyarina.task-executor.scheduled.task.kafka.consumer.concurrency=4",
+      "-Dyarina.task-executor.scheduled.task.max-concurrent-tasks=4",
       "-Dyarina.task-executor.scheduled.task.kafka.consumer.properties.bootstrap.servers=broker:9092",
       "-jar", "/opt/yarina-task-executor-svc-${YARINA_VERSION:?YARINA_VERSION is required, see .env in repository root}-jar-with-dependencies.jar"
     ]
@@ -504,7 +504,7 @@ services:
       "-Dyarina.client.rest.state.server.url=http://yarina-state-svc:8084",
       "-Dyarina.task-executor.scheduled.task.kafka.consumer.properties.group.id=state-service",
       "-Dyarina.task-executor.service.id=state-service",
-      "-Dyarina.task-executor.scheduled.task.kafka.consumer.concurrency=1",
+      "-Dyarina.task-executor.scheduled.task.max-concurrent-tasks=4",
       "-Dyarina.task-executor.scheduled.task.kafka.consumer.properties.bootstrap.servers=broker:9092",
       "-jar", "/opt/yarina-task-executor-svc-${YARINA_VERSION:?YARINA_VERSION is required, see .env in repository root}-jar-with-dependencies.jar"
     ]
