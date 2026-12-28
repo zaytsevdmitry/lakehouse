@@ -199,8 +199,24 @@ function ModellingLineageEditor({
   const placedKeys = useMemo(() => new Set(specDatasets.map((key) => String(key))), [specDatasets]);
   const dataSetChoices = useMemo(() => Object.keys(dsByKey).sort(), [dsByKey]);
 
-  const onNodeDragStop = useCallback((event, node) => {
+  const onNodeDragStop = useCallback((event, node, absolutePositions) => {
     if (readOnly || !onChange) return;
+    if (absolutePositions && typeof absolutePositions === 'object' && Object.keys(absolutePositions).length > 0) {
+      const placed = Array.isArray(doc && doc.spec && doc.spec.datasets)
+        ? new Set(doc.spec.datasets.map(String))
+        : null;
+      const positions = {};
+      Object.entries(absolutePositions).forEach(([key, pos]) => {
+        if (!key || String(key).startsWith('ds-group:')) return;
+        if (placed && placed.size > 0 && !placed.has(String(key))) return;
+        positions[key] = pos;
+      });
+      if (Object.keys(positions).length > 0) {
+        onChange(setNodePositions(doc, positions));
+        return;
+      }
+    }
+    if (!node || !node.id || String(node.id).startsWith('ds-group:')) return;
     onChange(setNodePosition(doc, node.id, node.position));
   }, [doc, readOnly, onChange]);
 

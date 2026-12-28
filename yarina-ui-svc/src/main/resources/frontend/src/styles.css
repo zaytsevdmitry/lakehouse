@@ -3704,6 +3704,44 @@ a {
   font-size: 12px;
 }
 
+/* Sourced auto-layout: movable dataSource group frames behind edges and cards. */
+.lineage-canvas .react-flow__node .lineage-datasource-group {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: rgba(128, 128, 128, 0.3);
+  border: 1px solid rgba(107, 114, 128, 0.45);
+  overflow: hidden;
+}
+
+.lineage-canvas .lineage-datasource-group {
+  border-radius: 12px;
+  background: rgba(128, 128, 128, 0.3);
+}
+
+.lineage-canvas .lineage-datasource-group-title {
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--text);
+  cursor: grab;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-theme='dark'] .lineage-canvas .react-flow__node .lineage-datasource-group {
+  border-color: rgba(156, 163, 175, 0.45);
+  color: var(--text);
+}
+
+.lineage-canvas .react-flow__node-dataSourceGroup {
+  pointer-events: all;
+}
+
 .lineage-canvas .diagram-expand {
   position: absolute;
   top: 10px;

@@ -94,15 +94,19 @@ Object.defineProperties(HTMLElement.prototype, {
   offsetWidth: {
     configurable: true,
     get() {
-      const value = parseFloat(this.getAttribute('data-test-width'));
-      return Number.isFinite(value) ? value : 200;
+      const attr = parseFloat(this.getAttribute('data-test-width'));
+      if (Number.isFinite(attr)) return attr;
+      const inline = parseFloat(this.style && this.style.width);
+      return Number.isFinite(inline) && inline > 0 ? inline : 200;
     },
   },
   offsetHeight: {
     configurable: true,
     get() {
-      const value = parseFloat(this.getAttribute('data-test-height'));
-      return Number.isFinite(value) ? value : 120;
+      const attr = parseFloat(this.getAttribute('data-test-height'));
+      if (Number.isFinite(attr)) return attr;
+      const inline = parseFloat(this.style && this.style.height);
+      return Number.isFinite(inline) && inline > 0 ? inline : 120;
     },
   },
   offsetLeft: {

@@ -49,6 +49,369 @@ export function keyOfNode(node) {
   return nodeKey(node && node.id);
 }
 
+export function isGroupNode(node) {
+  return Boolean(node && (node.type === 'dataSourceGroup' || (node.id && String(node.id).startsWith('ds-group:'))));
+}
+
+function groupNodeId(name) {
+  return `ds-group:${name}`;
+}
+
+/**
+ * Extracts the data source name from a Catalog DataSet DTO or a DataSet YAML
+ * document (top-level fields or `spec`): string `dataSource` or an object
+ * `dataSource.keyName` / `dataSource.name`, with `dataSourceKeyName` support.
+ */
+export function lineageDataSourceName(source) {
+  if (!source || typeof source !== 'object') return '';
+  const spec = source.spec && typeof source.spec === 'object' ? source.spec : {};
+  const fields = { ...source, ...spec };
+  const extract = (value) => {
+    if (value && typeof value === 'object') return String(value.keyName || value.name || '').trim();
+    return value == null ? '' : String(value).trim();
+  };
+  return extract(fields.dataSource) || extract(fields.dataSourceKeyName);
+}
+
+export const GROUP_PAD_X = 24;
+export const GROUP_PAD_TOP = 44;
+export const GROUP_PAD_BOTTOM = 20;
+const GROUP_GAP_X = 80;
+const GROUP_GAP_Y = 60;
+const GROUP_MIN_WIDTH = NODE_WIDTH + GROUP_PAD_X * 2;
+const GROUP_MIN_HEIGHT = NODE_HEIGHT + GROUP_PAD_TOP + GROUP_PAD_BOTTOM;
+
+function groupBoxSize(groupNode) {
+  const style = (groupNode && groupNode.style) || {};
+  const width = Number(style.width ?? groupNode?.width ?? groupNode?.measured?.width) || GROUP_MIN_WIDTH;
+  const height = Number(style.height ?? groupNode?.height ?? groupNode?.measured?.height) || GROUP_MIN_HEIGHT;
+  return { width, height };
+}
+
+/** Clamps a child's relative position so it stays inside its frame below the title. */
+export function clampChildToGroup(position, groupNode) {
+  const { width, height } = groupBoxSize(groupNode);
+  const maxX = Math.max(GROUP_PAD_X, width - NODE_WIDTH - GROUP_PAD_X);
+  const maxY = Math.max(GROUP_PAD_TOP, height - NODE_HEIGHT - GROUP_PAD_BOTTOM);
+  const x = Number(position && position.x);
+  const y = Number(position && position.y);
+  return {
+    x: Math.min(Math.max(Number.isFinite(x) ? x : GROUP_PAD_X, GROUP_PAD_X), maxX),
+    y: Math.min(Math.max(Number.isFinite(y) ? y : GROUP_PAD_TOP, GROUP_PAD_TOP), maxY),
+  };
+}
+
+/** Carries ReactFlow's controlled `selected` flag across node-list replacements. */
+function carrySelection(nextNodes, currentNodes) {
+  const selectedIds = new Set(
+    (currentNodes || []).filter((n) => n && n.selected).map((n) => String(n.id)),
+  );
+  if (selectedIds.size === 0) return nextNodes;
+  return nextNodes.map((node) => (
+    selectedIds.has(String(node.id)) ? { ...node, selected: true } : node
+  ));
+}
+
+/**
+ * Keeps nested nodes within the content area of their parent frame (never over
+ * the group title, never outside the frame) and expands the parent frame box
+ * when its children need more room. Group nodes are never reparented.
+ */
+export function applyGroupConstraints(nodes) {
+  const list = (nodes || []).map((n) => ({ ...n, position: { ...n.position } }));
+  const byId = new Map(list.map((n) => [String(n.id), n]));
+
+  // First keep children out of the header / left edge while letting them push
+  // the right and bottom frame bounds outward.
+  for (const child of list) {
+    if (!child.parentId || isGroupNode(child) || !byId.has(String(child.parentId))) continue;
+    const x = Number(child.position.x);
+    const y = Number(child.position.y);
+    child.position = {
+      x: Math.max(Number.isFinite(x) ? x : GROUP_PAD_X, GROUP_PAD_X),
+      y: Math.max(Number.isFinite(y) ? y : GROUP_PAD_TOP, GROUP_PAD_TOP),
+    };
+  }
+
+  const groups = list.filter((n) => isGroupNode(n));
+  for (const group of groups) {
+    const children = list.filter((c) => c.parentId && String(c.parentId) === String(group.id));
+    if (children.length === 0) continue;
+    let requiredW = groupBoxSize(group).width;
+    let requiredH = groupBoxSize(group).height;
+    for (const child of children) {
+      requiredW = Math.max(requiredW, child.position.x + NODE_WIDTH + GROUP_PAD_X);
+      requiredH = Math.max(requiredH, child.position.y + NODE_HEIGHT + GROUP_PAD_BOTTOM);
+    }
+    const prevStyle = group.style || {};
+    group.style = { ...prevStyle, width: Math.ceil(requiredW), height: Math.ceil(requiredH), zIndex: -1 };
+  }
+
+  // Then apply the full bounds clamp against the (possibly expanded) frame box.
+  for (const child of list) {
+    if (!child.parentId || isGroupNode(child)) continue;
+    const group = byId.get(String(child.parentId));
+    if (!group) continue;
+    child.position = clampChildToGroup(child.position, group);
+  }
+
+  return list;
+}
+
+/**
+ * Converts a mixed list of group frame nodes (absolute `position`) and dataset
+ * nodes (relative `position` when `parentId` is set, absolute otherwise) into a
+ * map of `{ [keyName]: { x, y } }` with **absolute** dataset coordinates.
+ */
+export function collectAbsoluteDatasetPositions(nodes) {
+  const byId = new Map((nodes || []).map((n) => [String(n.id), n]));
+  const result = {};
+  for (const node of nodes || []) {
+    if (isGroupNode(node)) continue;
+    let x = Number(node.position && node.position.x) || 0;
+    let y = Number(node.position && node.position.y) || 0;
+    if (node.parentId) {
+      const parent = byId.get(String(node.parentId));
+      if (parent) {
+        x += Number(parent.position && parent.position.x) || 0;
+        y += Number(parent.position && parent.position.y) || 0;
+      }
+    }
+    result[keyOfNode(node)] = { x: Math.round(x), y: Math.round(y) };
+  }
+  return result;
+}
+
+function stripGroupFields(node) {
+  const { parentId, extent, zIndex, ...rest } = node;
+  return rest;
+}
+
+function datasetPairsFor(flowEdgesList, nodesList) {
+  const keyById = new Map();
+  (nodesList || []).forEach((n) => {
+    if (!isGroupNode(n)) keyById.set(String(n.id), keyOfNode(n));
+  });
+  return (flowEdgesList || [])
+    .map((edge) => ({
+      from: keyById.get(String(edge.source)) || nodeKey(edge.source),
+      to: keyById.get(String(edge.target)) || nodeKey(edge.target),
+    }))
+    .filter((pair) => pair.from && pair.to);
+}
+
+function roundedPositionsEqual(a, b) {
+  const ka = Object.keys(a || {});
+  const kb = Object.keys(b || {});
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    if (Math.round(Number(a[k] && a[k].x) || 0) !== Math.round(Number(b[k] && b[k].x) || 0)) return false;
+    if (Math.round(Number(a[k] && a[k].y) || 0) !== Math.round(Number(b[k] && b[k].y) || 0)) return false;
+  }
+  return true;
+}
+
+function groupMembershipSignature(nodesList) {
+  const groups = (nodesList || [])
+    .filter(isGroupNode)
+    .map((g) => [String(g.id), (g.data && g.data.label) || '']);
+  const assignments = {};
+  (nodesList || []).forEach((n) => {
+    if (isGroupNode(n)) return;
+    assignments[keyOfNode(n)] = n.parentId ? String(n.parentId) : '';
+  });
+  return JSON.stringify({ groups, assignments });
+}
+
+function mergeDatasetData(currentNodes, incomingNodes) {
+  const byId = new Map((incomingNodes || []).map((n) => [String(n.id), n]));
+  let changed = false;
+  const next = (currentNodes || []).map((node) => {
+    if (isGroupNode(node)) return node;
+    const inc = byId.get(String(node.id));
+    if (!inc || !inc.data) return node;
+    const prevData = node.data || {};
+    const mergedData = { ...prevData, ...inc.data, keyName: keyOfNode(node) };
+    const keys = new Set([...Object.keys(prevData), ...Object.keys(mergedData)]);
+    for (const k of keys) {
+      if (!Object.is(prevData[k], mergedData[k])) {
+        changed = true;
+        return { ...node, data: mergedData };
+      }
+    }
+    return node;
+  });
+  return changed ? next : currentNodes;
+}
+
+/** Removes group frames and converts relative child positions to absolute ones. */
+export function flattenLineageNodes(nodes) {
+  const byId = new Map((nodes || []).map((n) => [String(n.id), n]));
+  return (nodes || [])
+    .filter((n) => !isGroupNode(n))
+    .map((node) => {
+      const clean = stripGroupFields(node);
+      if (!node.parentId) return clean;
+      const parent = byId.get(String(node.parentId));
+      const px = parent ? Number(parent.position && parent.position.x) || 0 : 0;
+      const py = parent ? Number(parent.position && parent.position.y) || 0 : 0;
+      return {
+        ...clean,
+        position: {
+          x: Math.round(px + (Number(node.position && node.position.x) || 0)),
+          y: Math.round(py + (Number(node.position && node.position.y) || 0)),
+        },
+      };
+    });
+}
+
+/**
+ * Groups dataset nodes by `dataSource` from `metadataByKey` into movable frame
+ * nodes (`type: 'dataSourceGroup'`). Group frames are listed strictly before
+ * dataset nodes. Datasets without a `dataSource` stay outside any frame (no
+ * `parentId`), placed below the group frames so they never overlap them.
+ *
+ * `options.sourceNodes` (optional) supplies original node `id`/`data`/`type`
+ * values so both Catalog (`node:<key>`) and Modelling (`<key>`) edge endpoints
+ * keep matching.
+ */
+export function buildLineageLayoutSourced(keys, edges, metadataByKey = {}, options = {}) {
+  const sourceNodes = Array.isArray(options.sourceNodes) ? options.sourceNodes : null;
+  const metaByNodeId = new Map();
+  const idByKey = new Map();
+  const dataByKey = new Map();
+  if (sourceNodes) {
+    sourceNodes.forEach((node) => {
+      if (isGroupNode(node)) return;
+      const key = keyOfNode(node);
+      idByKey.set(key, node.id);
+      dataByKey.set(key, node.data || {});
+      metaByNodeId.set(key, node);
+    });
+  }
+
+  const rawKeys = (keys || []).map((item) => (
+    item && typeof item === 'object' ? keyOfNode(item) : String(item)
+  ));
+  const ids = [...new Set(rawKeys.filter(Boolean))];
+  const idSet = new Set(ids);
+  const pairs = (edges || []).filter((e) => e && e.from && e.to && idSet.has(e.from) && idSet.has(e.to));
+
+  const groups = new Map();
+  const ungrouped = [];
+  ids.forEach((key) => {
+    const meta = metadataByKey ? metadataByKey[key] : undefined;
+    const ds = lineageDataSourceName(meta);
+    if (!ds) {
+      ungrouped.push(key);
+      return;
+    }
+    if (!groups.has(ds)) groups.set(ds, []);
+    groups.get(ds).push(key);
+  });
+
+  const groupEntries = [...groups.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const groupNodes = [];
+  const childNodes = [];
+  const positionsByKey = {};
+
+  const buildChild = (key, position, parentGroupId, relPos) => {
+    const id = idByKey.get(key) || `node:${key}`;
+    const baseData = dataByKey.get(key) || {};
+    const sourceNode = metaByNodeId.get(key) || {};
+    const node = {
+      ...sourceNode,
+      id,
+      type: 'lineageNode',
+      position: { x: Math.round(position.x), y: Math.round(position.y) },
+      sourcePosition: Position.Right,
+      targetPosition: Position.Left,
+      data: { ...baseData, keyName: key, label: baseData.label || key },
+    };
+    delete node.draggable;
+    if (typeof sourceNode.draggable === 'boolean') node.draggable = sourceNode.draggable;
+    if (parentGroupId) {
+      node.parentId = parentGroupId;
+      node.extent = 'parent';
+      node.position = { x: Math.round(relPos.x), y: Math.round(relPos.y) };
+      node.zIndex = 1;
+    } else {
+      delete node.parentId;
+      delete node.extent;
+      node.zIndex = 1;
+    }
+    return node;
+  };
+
+  let cursorX = 0;
+  let maxGroupBottom = 0;
+
+  groupEntries.forEach(([dsName, groupKeys]) => {
+    const local = buildLineageLayoutAligned(groupKeys, pairs);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    local.nodes.forEach((n) => {
+      minX = Math.min(minX, n.position.x);
+      minY = Math.min(minY, n.position.y);
+      maxX = Math.max(maxX, n.position.x);
+      maxY = Math.max(maxY, n.position.y);
+    });
+    if (!Number.isFinite(minX)) { minX = 0; minY = 0; maxX = 0; maxY = 0; }
+    const contentWidth = Math.max(GROUP_MIN_WIDTH - GROUP_PAD_X * 2, (maxX - minX) + NODE_WIDTH);
+    const contentHeight = Math.max(GROUP_MIN_HEIGHT - GROUP_PAD_TOP - GROUP_PAD_BOTTOM, (maxY - minY) + NODE_HEIGHT);
+    const width = contentWidth + GROUP_PAD_X * 2;
+    const height = contentHeight + GROUP_PAD_TOP + GROUP_PAD_BOTTOM;
+    const groupX = cursorX;
+    const groupY = 0;
+    const id = groupNodeId(dsName);
+    groupNodes.push({
+      id,
+      type: 'dataSourceGroup',
+      position: { x: groupX, y: groupY },
+      data: { label: dsName },
+      style: { width, height, zIndex: -1 },
+      draggable: true,
+      selectable: false,
+      zIndex: -1,
+    });
+
+    local.nodes.forEach((n) => {
+      const key = keyOfNode(n);
+      const relX = Math.round((n.position.x - minX) + GROUP_PAD_X);
+      const relY = Math.round((n.position.y - minY) + GROUP_PAD_TOP);
+      positionsByKey[key] = { x: groupX + relX, y: groupY + relY };
+      childNodes.push(buildChild(key, { x: groupX + relX, y: groupY + relY }, id, { x: relX, y: relY }));
+    });
+
+    cursorX += width + GROUP_GAP_X;
+    maxGroupBottom = Math.max(maxGroupBottom, height);
+  });
+
+  // Datasets without a dataSource are placed outside frames, below all groups.
+  if (ungrouped.length > 0) {
+    const local = buildLineageLayoutAligned(ungrouped, pairs);
+    let minX = Infinity;
+    let minY = Infinity;
+    local.nodes.forEach((n) => { minX = Math.min(minX, n.position.x); minY = Math.min(minY, n.position.y); });
+    if (!Number.isFinite(minX)) { minX = 0; minY = 0; }
+    const baseY = groupNodes.length > 0 ? maxGroupBottom + GROUP_GAP_Y : 0;
+    local.nodes.forEach((n) => {
+      const key = keyOfNode(n);
+      const abs = {
+        x: Math.round((n.position.x - minX)),
+        y: Math.round((n.position.y - minY) + baseY),
+      };
+      positionsByKey[key] = abs;
+      childNodes.push(buildChild(key, abs, null, abs));
+    });
+  }
+
+  return { groupNodes, childNodes, positionsByKey };
+}
+
 function asNumber(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
@@ -68,7 +431,7 @@ export function lineageTableFullName(source) {
   const spec = source.spec && typeof source.spec === 'object' ? source.spec : {};
   const fields = { ...source, ...spec };
   let dataSource = fields.dataSourceKeyName || fields.dataSource;
-  if (dataSource && typeof dataSource === 'object') dataSource = dataSource.keyName;
+  if (dataSource && typeof dataSource === 'object') dataSource = dataSource.keyName || dataSource.name;
   const schema = fields.databaseSchemaName || fields.schemaName || fields.databaseSchema;
   const table = fields.tableName || fields.table;
   return [dataSource, schema, table]
@@ -770,7 +1133,18 @@ function CopyValueButton({ value, label, className = 'lineage-panel-copy' }) {
   );
 }
 
-const nodeTypes = { lineageNode: LineageNode };
+function DataSourceGroupNode({ data }) {
+  const label = (data && data.label) || '';
+  return (
+    <div className="lineage-datasource-group">
+      <div className="lineage-datasource-group-title" title={label}>
+        {label}
+      </div>
+    </div>
+  );
+}
+
+const nodeTypes = { lineageNode: LineageNode, dataSourceGroup: DataSourceGroupNode };
 const edgeTypes = { [EDGE_TYPE]: LineageEdge };
 
 function LineageNode({
@@ -826,6 +1200,374 @@ function LineageNode({
   );
 }
 
+const SVG_EXPORT_PADDING = 48;
+const SVG_FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+
+const SVG_PALETTES = {
+  light: {
+    panel: '#ffffff',
+    text: '#1f2933',
+    muted: '#6b7280',
+    border: '#d9dee3',
+    accent: '#2563eb',
+    accentDark: '#1d4ed8',
+    danger: '#dc2626',
+    up: '#16a34a',
+    rootHead: '#b45309',
+    rootText: '#ffffff',
+    rootBorder: '#92400e',
+    leafHead: '#fef08a',
+    leafText: '#1f2937',
+    leafBorder: '#eab308',
+    centerText: '#ffffff',
+    groupStroke: '#9ca3af',
+    groupText: '#1f2933',
+  },
+  dark: {
+    panel: '#111111',
+    text: '#e5e7eb',
+    muted: '#9ca3af',
+    border: '#2a2a2a',
+    accent: '#60a5fa',
+    accentDark: '#7ba1f0',
+    danger: '#f87171',
+    up: '#22c55e',
+    rootHead: '#b45309',
+    rootText: '#ffffff',
+    rootBorder: '#92400e',
+    leafHead: '#fef08a',
+    leafText: '#1f2937',
+    leafBorder: '#eab308',
+    centerText: '#052e16',
+    groupStroke: '#6b7280',
+    groupText: '#e5e7eb',
+  },
+};
+
+export function currentLineageTheme() {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  }
+  return 'light';
+}
+
+function escapeXml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function truncateLabel(text, maxChars) {
+  const str = String(text == null ? '' : text);
+  if (str.length <= maxChars) return str;
+  return `${str.slice(0, Math.max(1, maxChars - 1))}…`;
+}
+
+function resolveSvgColor(value, palette) {
+  if (typeof value !== 'string' || !value) return value;
+  return value
+    .replace(/var\(--accent\)/g, palette.accent)
+    .replace(/var\(--up\)/g, palette.up)
+    .replace(/var\(--danger\)/g, palette.danger)
+    .replace(/var\(--border\)/g, palette.border)
+    .replace(/var\(--panel\)/g, palette.panel)
+    .replace(/var\(--text\)/g, palette.text)
+    .replace(/var\(--muted\)/g, palette.muted);
+}
+
+function topRoundedRectPath(x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, w / 2, h));
+  return `M ${x} ${y + h} L ${x} ${y + rad} Q ${x} ${y} ${x + rad} ${y} L ${x + w - rad} ${y} Q ${x + w} ${y} ${x + w} ${y + rad} L ${x + w} ${y + h} Z`;
+}
+
+function handleAnchor(rect, position, fallback) {
+  switch (position) {
+    case Position.Left: return { x: rect.x, y: rect.y + rect.height / 2 };
+    case Position.Right: return { x: rect.x + rect.width, y: rect.y + rect.height / 2 };
+    case Position.Top: return { x: rect.x + rect.width / 2, y: rect.y };
+    case Position.Bottom: return { x: rect.x + rect.width / 2, y: rect.y + rect.height };
+    default: return fallback;
+  }
+}
+
+function estimateCardHeight(data, tableName, keyName) {
+  const headH = 28 + (tableName && keyName ? 14 : 0);
+  const warnH = data && data.missing ? 22 : 0;
+  const footH = data && data.incoming != null ? 26 : 0;
+  return Math.max(54, headH + warnH + footH);
+}
+
+export function lineageSvgFilename(baseKey) {
+  const raw = String(baseKey == null ? '' : baseKey).trim() || 'diagram';
+  const safe = raw.replace(/[^\w.-]+/g, '_').replace(/^\.+/, '') || 'diagram';
+  return `lineage-${safe}.svg`;
+}
+
+/**
+ * Builds a standalone vector SVG document of the whole lineage graph (all
+ * nodes, group frames, edges and arrow markers, independent of the current
+ * pan/zoom viewport) using pure SVG primitives (`rect`, `path`, `line`, `text`).
+ */
+export function buildLineageSvg({
+  nodes = [],
+  edges = [],
+  selectedNodeId = null,
+  theme,
+  hostElement = null,
+  padding = SVG_EXPORT_PADDING,
+} = {}) {
+  const palette = SVG_PALETTES[theme || currentLineageTheme()] || SVG_PALETTES.light;
+  const list = Array.isArray(nodes) ? nodes : [];
+  const byId = new Map(list.map((n) => [String(n.id), n]));
+
+  const groupRects = [];
+  const groupTitles = [];
+  const cardModels = [];
+  const rectByNodeId = new Map();
+
+  const domEdges = new Map();
+  if (hostElement && typeof hostElement.querySelectorAll === 'function') {
+    hostElement.querySelectorAll('.react-flow__edge').forEach((edgeEl) => {
+      const id = edgeEl.getAttribute('data-id');
+      if (id != null) domEdges.set(String(id), edgeEl);
+    });
+  }
+
+  const defaultMarkerId = 'lineage-svg-arrow';
+  const accentMarkerId = 'lineage-svg-arrow-accent';
+  // Self-contained arrowheads with concrete colors (no CSS variables) so arrow
+  // markers render identically in standalone viewers outside the application.
+  const builtInMarkers = [
+    `<marker id="${defaultMarkerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${DEFAULT_COLOR}"/></marker>`,
+    `<marker id="${accentMarkerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${palette.accent}"/></marker>`,
+  ];
+
+  for (const node of list) {
+    if (!node) continue;
+    if (isGroupNode(node)) {
+      const x = Number(node.position && node.position.x) || 0;
+      const y = Number(node.position && node.position.y) || 0;
+      const { width, height } = groupBoxSize(node);
+      groupRects.push({ x, y, width, height });
+      groupTitles.push({ x, y, label: (node.data && (node.data.label || node.data.name)) || '' });
+      continue;
+    }
+
+    let absX = Number(node.position && node.position.x) || 0;
+    let absY = Number(node.position && node.position.y) || 0;
+    if (node.parentId) {
+      const parent = byId.get(String(node.parentId));
+      if (parent && parent.position) {
+        absX += Number(parent.position.x) || 0;
+        absY += Number(parent.position.y) || 0;
+      }
+    }
+
+    const data = node.data || {};
+    const keyName = String(data.keyName || data.label || nodeKey(node.id) || '');
+    const tableName = String(data.fullTableName || data.subtitle || '');
+    const displayTitle = tableName || keyName;
+    const measuredW = Number(node.measured && node.measured.width);
+    const measuredH = Number(node.measured && node.measured.height);
+    const width = measuredW > 0 ? Math.round(measuredW) : (Number(node.style && node.style.width) || NODE_WIDTH);
+    const height = measuredH > 0 ? Math.round(measuredH) : estimateCardHeight(data, tableName, keyName);
+
+    const rect = { x: absX, y: absY, width, height };
+    rectByNodeId.set(String(node.id), rect);
+
+    const isCenter = Boolean(data.center);
+    const isRoot = Boolean(data.root);
+    const isLeaf = Boolean(data.leaf);
+    const isMissing = Boolean(data.missing);
+    const isHighlighted = Boolean(data.highlighted);
+    const isDimmed = Boolean(data.dimmed);
+    const isSelected = Boolean(node.selected) || (selectedNodeId != null && String(node.id) === String(selectedNodeId));
+
+    let stroke = palette.border;
+    if (isSelected) stroke = palette.accentDark;
+    if (isRoot) stroke = palette.rootBorder;
+    if (isLeaf) stroke = palette.leafBorder;
+    if (isCenter) stroke = palette.up;
+    if (isHighlighted && !isCenter && !isMissing) stroke = palette.accent;
+    if (isMissing) stroke = palette.danger;
+
+    let headBg = palette.accent;
+    let headText = '#ffffff';
+    if (isRoot) { headBg = palette.rootHead; headText = palette.rootText; }
+    if (isLeaf) { headBg = palette.leafHead; headText = palette.leafText; }
+    if (isCenter) { headBg = palette.up; headText = palette.centerText; }
+
+    cardModels.push({
+      id: String(node.id),
+      className: [
+        'lineage-node',
+        isSelected ? 'lineage-node--selected' : '',
+        isMissing ? 'lineage-node--missing' : '',
+        isCenter ? 'lineage-node--center' : '',
+        isRoot ? 'lineage-node--root' : '',
+        isLeaf ? 'lineage-node--leaf' : '',
+        isHighlighted ? 'lineage-node--highlighted' : '',
+        isDimmed ? 'lineage-node--dimmed' : '',
+      ].filter(Boolean).join(' '),
+      x: absX,
+      y: absY,
+      width,
+      height,
+      stroke,
+      dash: isMissing ? ' stroke-dasharray="4 3"' : '',
+      headBg,
+      headText,
+      headH: Math.min(height - 8, tableName && keyName ? 42 : 28),
+      hasKind: Boolean(tableName && keyName),
+      title: displayTitle,
+      keyName,
+      missing: isMissing,
+      incoming: data.incoming,
+      outgoing: data.outgoing,
+      dimmed: isDimmed,
+    });
+  }
+
+  const edgeModels = [];
+  for (const edge of edges || []) {
+    if (!edge) continue;
+    const id = String(edge.id);
+    const sourceRect = rectByNodeId.get(String(edge.source));
+    const targetRect = rectByNodeId.get(String(edge.target));
+    const domEdge = domEdges.get(id);
+    const domPath = domEdge && domEdge.querySelector ? domEdge.querySelector('.react-flow__edge-path') : null;
+    let d = domPath ? domPath.getAttribute('d') : '';
+    const sourcePos = edge.sourcePosition || (domPath && domPath.getAttribute('data-source-position')) || Position.Right;
+    const targetPos = edge.targetPosition || Position.Left;
+    if (!d && sourceRect && targetRect) {
+      const s = handleAnchor(sourceRect, sourcePos, { x: sourceRect.x + sourceRect.width, y: sourceRect.y + sourceRect.height / 2 });
+      const t = handleAnchor(targetRect, targetPos, { x: targetRect.x, y: targetRect.y + targetRect.height / 2 });
+      [d] = getBezierPath({
+        sourceX: s.x,
+        sourceY: s.y,
+        sourcePosition: sourcePos,
+        targetX: t.x,
+        targetY: t.y,
+        targetPosition: targetPos,
+        curvature: EDGE_CURVATURE,
+      });
+    }
+    if (!d) continue;
+    const style = edge.style || {};
+    const className = String(edge.className || '');
+    const isHighlighted = className.includes('lineage-edge--highlighted') || style.stroke === 'var(--accent)';
+    const stroke = resolveSvgColor(style.stroke || (isHighlighted ? palette.accent : DEFAULT_COLOR), palette);
+    const strokeWidth = style.strokeWidth != null ? style.strokeWidth : (isHighlighted ? 2.2 : 1.5);
+    const opacity = style.opacity != null ? style.opacity : 1;
+    edgeModels.push({
+      id,
+      d,
+      stroke,
+      strokeWidth,
+      opacity,
+      markerUrl: `url(#${isHighlighted ? accentMarkerId : defaultMarkerId})`,
+    });
+  }
+
+  const allBounds = [...groupRects, ...cardModels.map((c) => ({ x: c.x, y: c.y, width: c.width, height: c.height }))];
+  let minX = 0;
+  let minY = 0;
+  let viewW = 400;
+  let viewH = 240;
+  if (allBounds.length > 0) {
+    minX = Math.floor(Math.min(...allBounds.map((r) => r.x)) - padding);
+    minY = Math.floor(Math.min(...allBounds.map((r) => r.y)) - padding);
+    const maxX = Math.max(...allBounds.map((r) => r.x + r.width));
+    const maxY = Math.max(...allBounds.map((r) => r.y + r.height));
+    viewW = Math.ceil(maxX - minX + padding);
+    viewH = Math.ceil(maxY - minY + padding);
+  }
+
+  const parts = [];
+  parts.push(`<defs>${builtInMarkers.join('')}</defs>`);
+
+  parts.push('<g class="lineage-datasource-groups">');
+  groupRects.forEach((rect, index) => {
+    const title = groupTitles[index];
+    parts.push(`<rect class="lineage-datasource-group" x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" rx="12" ry="12" fill="#808080" fill-opacity="0.3" stroke="${palette.groupStroke}" stroke-width="1"/>`);
+    parts.push(`<text class="lineage-datasource-group-title" x="${rect.x + 14}" y="${rect.y + 24}" font-size="13" font-weight="600" fill="${palette.groupText}">${escapeXml(title.label)}</text>`);
+  });
+  parts.push('</g>');
+
+  parts.push('<g class="lineage-svg-edges">');
+  edgeModels.forEach((edge) => {
+    parts.push(`<g class="react-flow__edge" data-id="${escapeXml(edge.id)}" opacity="${escapeXml(edge.opacity)}"><path class="react-flow__edge-path" d="${escapeXml(edge.d)}" fill="none" stroke="${escapeXml(edge.stroke)}" stroke-width="${escapeXml(edge.strokeWidth)}" stroke-linecap="round" stroke-linejoin="round" marker-end="${escapeXml(edge.markerUrl)}"/></g>`);
+  });
+  parts.push('</g>');
+
+  parts.push('<g class="lineage-svg-nodes">');
+  cardModels.forEach((card) => {
+    parts.push(`<g class="${escapeXml(card.className)}" data-id="${escapeXml(card.id)}"${card.dimmed ? ' opacity="0.25"' : ''}>`);
+    parts.push(`<rect class="lineage-node-bg" x="${card.x}" y="${card.y}" width="${card.width}" height="${card.height}" rx="8" fill="${palette.panel}" stroke="${escapeXml(card.stroke)}" stroke-width="1.2"${card.dash}/>`);
+    parts.push(`<path class="lineage-node-head" d="${topRoundedRectPath(card.x, card.y, card.width, card.headH, 8)}" fill="${card.headBg}"/>`);
+    const maxTitleChars = Math.max(8, Math.floor((card.width - 20) / 7));
+    parts.push(`<text class="lineage-node-title" x="${card.x + 10}" y="${card.y + 19}" font-size="13" font-weight="600" fill="${card.headText}">${escapeXml(truncateLabel(card.title, maxTitleChars))}</text>`);
+    if (card.hasKind) {
+      parts.push(`<text class="lineage-node-kind" x="${card.x + 10}" y="${card.y + 35}" font-size="10" fill="${card.headText}" opacity="0.85">${escapeXml(truncateLabel(card.keyName, Math.floor(maxTitleChars * 1.3)))}</text>`);
+    }
+    let cursorY = card.y + card.headH;
+    if (card.missing) {
+      cursorY += 4;
+      parts.push(`<rect class="lineage-node-warn-bg" x="${card.x + 10}" y="${cursorY}" width="122" height="16" rx="4" fill="${palette.danger}"/>`);
+      parts.push(`<text class="lineage-node-warn" x="${card.x + 16}" y="${cursorY + 12}" font-size="10" fill="#ffffff">dataset file not found</text>`);
+    }
+    if (card.incoming != null) {
+      const footY = card.y + card.height - 25;
+      parts.push(`<line class="lineage-node-foot-border" x1="${card.x}" y1="${footY}" x2="${card.x + card.width}" y2="${footY}" stroke="${palette.border}" stroke-width="1"/>`);
+      parts.push(`<text class="lineage-node-foot-in" x="${card.x + 10}" y="${footY + 16}" font-size="11" fill="${palette.muted}">${escapeXml(`${card.incoming} in`)}</text>`);
+      parts.push(`<text class="lineage-node-foot-out" x="${card.x + card.width - 10}" y="${footY + 16}" text-anchor="end" font-size="11" fill="${palette.muted}">${escapeXml(`${card.outgoing || 0} out`)}</text>`);
+    }
+    parts.push('</g>');
+  });
+  parts.push('</g>');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${viewW}" height="${viewH}" viewBox="${minX} ${minY} ${viewW} ${viewH}" font-family="${escapeXml(SVG_FONT_FAMILY)}">${parts.join('')}</svg>`;
+}
+
+/**
+ * Saves SVG text via the File System Access API when available, falling back
+ * to an `<a download>` + `Blob` object URL download in other browsers.
+ */
+export async function saveLineageSvgFile(svgText, suggestedName) {
+  const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+  if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName,
+        types: [{ description: 'SVG Image', accept: { 'image/svg+xml': ['.svg'] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return 'file-system';
+    } catch (err) {
+      if (err && err.name === 'AbortError') return 'cancelled';
+      // Otherwise fall back to regular browser download below.
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = suggestedName;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+  }
+  return 'download';
+}
+
 const EMPTY_MAP = {};
 
 /**
@@ -872,16 +1614,38 @@ export default function DataLineageCanvas({
   const setActiveDepth = onDepthChange || setInternalDepth;
   const isEdit = mode === 'edit';
 
+  const flowNodesRef = useRef(flowNodes);
+  const flowEdgesRef = useRef(flowEdges);
+  const propsNodesRef = useRef(nodes);
+  const metadataRef = useRef(metadataByKey);
+  const onAutoLayoutRef = useRef(onAutoLayout);
+  const centerKeyRef = useRef(centerKeyName);
+  const selectedKeyRef = useRef(selectedKeyName);
+  const layoutModeRef = useRef(layoutMode);
+  const lastAutoLayoutRef = useRef(null);
+
+  useEffect(() => {
+    flowNodesRef.current = flowNodes;
+  }, [flowNodes]);
+
+  useEffect(() => {
+    flowEdgesRef.current = flowEdges;
+  }, [flowEdges]);
+
+  useEffect(() => {
+    propsNodesRef.current = nodes;
+    metadataRef.current = metadataByKey;
+    onAutoLayoutRef.current = onAutoLayout;
+    centerKeyRef.current = centerKeyName;
+    selectedKeyRef.current = selectedKeyName;
+    layoutModeRef.current = layoutMode;
+  });
+
   const nodesSig = JSON.stringify(nodes);
   const edgesSig = JSON.stringify(edges);
-
-  useEffect(() => {
-    setFlowNodes(nodes);
-  }, [nodesSig]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    setFlowEdges(edges);
-  }, [edgesSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dsNamesSig = JSON.stringify(
+    (nodes || []).map((n) => lineageDataSourceName(metadataByKey[keyOfNode(n)])),
+  );
 
   const scheduleFitView = useCallback(() => {
     const raf = typeof requestAnimationFrame === 'function'
@@ -893,6 +1657,123 @@ export default function DataLineageCanvas({
     }));
   }, []);
 
+  /**
+   * Lays out dataset nodes for `mode` and updates local `flowNodes` state.
+   * Group frames are never written to `onAutoLayout`; all positions handed to
+   * `onAutoLayout` and stored on dataset nodes are absolute canvas coordinates.
+   */
+  const applyLayout = useCallback((mode, options = {}) => {
+    const background = Boolean(options.background);
+    const currentNodes = flowNodesRef.current || [];
+    const currentEdges = flowEdgesRef.current || [];
+    const metadata = options.metadataByKey || metadataRef.current || {};
+    const flat = Array.isArray(options.sourceNodes)
+      ? flattenLineageNodes(options.sourceNodes)
+      : flattenLineageNodes(currentNodes);
+    const baseNodes = flat.length > 0 ? flat : flattenLineageNodes(propsNodesRef.current || []);
+    const keys = [...new Set(baseNodes.map(keyOfNode).filter(Boolean))];
+    if (keys.length === 0) {
+      if (!background && currentNodes.length > 0) {
+        flowNodesRef.current = [];
+        setFlowNodes([]);
+      }
+      return;
+    }
+    const pairs = datasetPairsFor(options.sourceEdges || currentEdges, baseNodes);
+
+    if (mode === 'sourced') {
+      const layout = buildLineageLayoutSourced(keys, pairs, metadata, { sourceNodes: baseNodes });
+      const nextNodes = carrySelection([...layout.groupNodes, ...layout.childNodes], currentNodes);
+      if (background && groupMembershipSignature(currentNodes) === groupMembershipSignature(nextNodes)) {
+        return;
+      }
+      flowNodesRef.current = nextNodes;
+      setFlowNodes(nextNodes);
+      if (options.notify !== false && onAutoLayoutRef.current) {
+        const currentAbs = collectAbsoluteDatasetPositions(currentNodes);
+        if (!background || !roundedPositionsEqual(currentAbs, layout.positionsByKey)) {
+          lastAutoLayoutRef.current = layout.positionsByKey;
+          onAutoLayoutRef.current(layout.positionsByKey);
+        }
+      }
+      scheduleFitView();
+      return;
+    }
+
+    const layout = mode === 'reverse'
+      ? buildLineageLayoutReverse(keys, pairs)
+      : mode === 'aligned'
+        ? buildLineageLayoutAligned(keys, pairs)
+        : buildLineageLayout(
+          [centerKeyRef.current, selectedKeyRef.current, keys[0]].find((key) => key && keys.includes(key)),
+          keys,
+          pairs,
+        );
+    const positions = {};
+    layout.nodes.forEach((node) => {
+      positions[keyOfNode(node)] = { ...node.position };
+    });
+    const nextSourcePos = layoutDirection(mode).sourcePosition;
+    const nextTargetPos = layoutDirection(mode).targetPosition;
+    const nextNodes = carrySelection(baseNodes.map((node) => ({
+      ...stripGroupFields(node),
+      position: positions[keyOfNode(node)] || { ...node.position },
+      sourcePosition: nextSourcePos,
+      targetPosition: nextTargetPos,
+    })), currentNodes);
+    flowNodesRef.current = nextNodes;
+    setFlowNodes(nextNodes);
+    if (options.notify !== false && onAutoLayoutRef.current) {
+      lastAutoLayoutRef.current = positions;
+      onAutoLayoutRef.current(positions);
+    }
+    scheduleFitView();
+  }, [scheduleFitView]);
+
+  useEffect(() => {
+    propsNodesRef.current = nodes;
+    const current = flowNodesRef.current || [];
+    if (layoutMode !== 'sourced') {
+      const next = carrySelection(flattenLineageNodes(nodes), current);
+      flowNodesRef.current = next;
+      setFlowNodes(next);
+      return;
+    }
+    const currentKeys = new Set(current.filter((n) => !isGroupNode(n)).map(keyOfNode));
+    const incomingKeys = new Set((nodes || []).map(keyOfNode));
+    const sameKeys = currentKeys.size === incomingKeys.size && [...incomingKeys].every((k) => currentKeys.has(k));
+    if (!sameKeys || current.length === 0) {
+      if ((nodes || []).length > 0 || current.length > 0) {
+        applyLayout('sourced', { sourceNodes: nodes, sourceEdges: flowEdgesRef.current });
+      }
+      return;
+    }
+    const incomingAbs = collectAbsoluteDatasetPositions(nodes || []);
+    const currentAbs = collectAbsoluteDatasetPositions(current);
+    const echoOfAutoLayout = Boolean(lastAutoLayoutRef.current)
+      && roundedPositionsEqual(incomingAbs, lastAutoLayoutRef.current);
+    if (!roundedPositionsEqual(incomingAbs, currentAbs) && !echoOfAutoLayout) {
+      applyLayout('sourced', { sourceNodes: nodes, sourceEdges: flowEdgesRef.current });
+      return;
+    }
+    const merged = mergeDatasetData(current, nodes || []);
+    if (merged !== current) {
+      flowNodesRef.current = merged;
+      setFlowNodes(merged);
+    }
+  }, [nodesSig]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    flowEdgesRef.current = edges;
+    setFlowEdges(edges);
+  }, [edgesSig]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Rebuild the `Sourced` grouping + fitView when metadata arrives/updates asynchronously.
+  useEffect(() => {
+    if (layoutMode !== 'sourced') return;
+    applyLayout('sourced', { metadataByKey, background: true });
+  }, [metadataByKey, dsNamesSig]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const { sourcePosition, targetPosition } = layoutDirection(layoutMode);
 
   useEffect(() => {
@@ -901,7 +1782,7 @@ export default function DataLineageCanvas({
 
   const selectedNodeId = useMemo(() => {
     if (!selectedKeyName) return null;
-    const match = flowNodes.find((node) => keyOfNode(node) === selectedKeyName);
+    const match = flowNodes.find((node) => !isGroupNode(node) && keyOfNode(node) === selectedKeyName);
     return match ? String(match.id) : null;
   }, [flowNodes, selectedKeyName]);
 
@@ -959,7 +1840,9 @@ export default function DataLineageCanvas({
 
   const degreeById = useMemo(() => {
     const degree = new Map();
-    flowNodes.forEach((node) => degree.set(String(node.id), { in: 0, out: 0 }));
+    flowNodes.forEach((node) => {
+      if (!isGroupNode(node)) degree.set(String(node.id), { in: 0, out: 0 });
+    });
     flowEdges.forEach((edge) => {
       const source = String(edge.source);
       const target = String(edge.target);
@@ -971,6 +1854,18 @@ export default function DataLineageCanvas({
   }, [flowNodes, flowEdges]);
 
   const renderedNodes = useMemo(() => flowNodes.map((node) => {
+    if (isGroupNode(node)) {
+      return {
+        ...node,
+        type: 'dataSourceGroup',
+        selectable: false,
+        focusable: false,
+        draggable: !isEdit || !readOnly,
+        zIndex: -1,
+        style: { ...(node.style || {}), zIndex: -1 },
+        data: { label: (node.data && node.data.label) || '' },
+      };
+    }
     const key = keyOfNode(node);
     const id = String(node.id);
     const degree = degreeById.get(id) || { in: 0, out: 0 };
@@ -993,7 +1888,7 @@ export default function DataLineageCanvas({
         dimmed: isDimmed,
       },
     };
-  }), [flowNodes, centerKeyName, metadataByKey, metadataLoadingByKey, highlight, degreeById, sourcePosition, targetPosition]);
+  }), [flowNodes, centerKeyName, metadataByKey, metadataLoadingByKey, highlight, degreeById, sourcePosition, targetPosition, isEdit, readOnly]);
 
   const renderedEdges = useMemo(() => flowEdges.map((edge) => {
     const base = { ...edge, sourcePosition, targetPosition };
@@ -1040,11 +1935,51 @@ export default function DataLineageCanvas({
   }), [flowEdges, highlight, sourcePosition, targetPosition]);
 
   const onNodesChange = useCallback((changes) => {
-    setFlowNodes((current) => applyNodeChanges(changes, current));
+    const base = flowNodesRef.current || [];
+    const updated = applyNodeChanges(changes, base);
+    const next = layoutModeRef.current === 'sourced' ? applyGroupConstraints(updated) : updated;
+    flowNodesRef.current = next;
+    setFlowNodes(next);
   }, []);
 
+  /**
+   * Persists absolute coordinates on drag stop and never changes a child's
+   * `parentId`. Group frame drags shift every nested dataset's absolute position
+   * by the frame's position delta.
+   */
+  const handleNodeDragStop = useCallback((event, node, nodes) => {
+    let current = flowNodesRef.current || [];
+    if (layoutModeRef.current === 'sourced') {
+      const draggedById = new Map((nodes || []).map((n) => [String(n.id), n]));
+      if (node) draggedById.set(String(node.id), node);
+      const merged = current.map((n) => {
+        const d = draggedById.get(String(n.id));
+        return d && d.position ? { ...n, position: { ...d.position } } : n;
+      });
+      current = applyGroupConstraints(merged);
+    } else if (node || (nodes && nodes.length > 0)) {
+      const draggedById = new Map((nodes || []).map((n) => [String(n.id), n]));
+      if (node) draggedById.set(String(node.id), node);
+      current = current.map((n) => {
+        const d = draggedById.get(String(n.id));
+        return d && d.position ? { ...n, position: { ...d.position } } : n;
+      });
+    }
+    flowNodesRef.current = current;
+    setFlowNodes(current);
+    if (onNodeDragStop) {
+      const absPositions = collectAbsoluteDatasetPositions(current);
+      let outNode = current.find((n) => node && String(n.id) === String(node.id)) || node;
+      if (outNode && !isGroupNode(outNode)) {
+        const { parentId, extent, ...clean } = outNode;
+        outNode = { ...clean, position: absPositions[keyOfNode(outNode)] || { ...outNode.position } };
+      }
+      onNodeDragStop(event, outNode, absPositions);
+    }
+  }, [onNodeDragStop]);
+
   const onSelectionChangeInternal = useCallback((selection) => {
-    const selected = selection && selection.nodes ? selection.nodes : [];
+    const selected = (selection && selection.nodes ? selection.nodes : []).filter((n) => !isGroupNode(n));
     const key = selected.length > 0 ? keyOfNode(selected[0]) : null;
     setSelectedKeyName(key);
     if (onSelectionChange) onSelectionChange(key);
@@ -1055,7 +1990,13 @@ export default function DataLineageCanvas({
     if (onSelectionChange) onSelectionChange(null);
   }, [onSelectionChange]);
 
-  const hasSelection = Boolean(selectedKeyName && flowNodes.some((n) => keyOfNode(n) === selectedKeyName));
+  const datasetCount = useMemo(
+    () => flowNodes.reduce((count, n) => (isGroupNode(n) ? count : count + 1), 0),
+    [flowNodes],
+  );
+  const hasSelection = Boolean(
+    selectedKeyName && flowNodes.some((n) => !isGroupNode(n) && keyOfNode(n) === selectedKeyName),
+  );
   const relatedDisabled = !hasSelection || busy || (isEdit && readOnly);
   const selectedDepth = depthValue(activeDepth);
 
@@ -1065,41 +2006,37 @@ export default function DataLineageCanvas({
     if (callback) callback(selectedKeyName, selectedDepth);
   }, [relatedDisabled, onAddSources, onAddReceivers, selectedKeyName, selectedDepth]);
 
-  const applyLayout = useCallback((mode) => {
-    const keys = flowNodes.map(keyOfNode).filter(Boolean);
-    if (keys.length === 0) return;
-    const pairs = flowEdges
-      .map((edge) => ({ from: keyOfNode({ id: edge.source }), to: keyOfNode({ id: edge.target }) }))
-      .filter((pair) => pair.from && pair.to);
-    const center = [centerKeyName, selectedKeyName, keys[0]].find((key) => key && keys.includes(key));
-    const layout = mode === 'reverse'
-      ? buildLineageLayoutReverse(keys, pairs)
-      : mode === 'aligned'
-        ? buildLineageLayoutAligned(keys, pairs)
-        : buildLineageLayout(center, keys, pairs);
-    const positions = {};
-    layout.nodes.forEach((node) => {
-      positions[keyOfNode(node)] = node.position;
-    });
-    if (onAutoLayout) {
-      onAutoLayout(positions);
-    } else {
-      setFlowNodes((current) => current.map((node) => (
-        positions[keyOfNode(node)] ? { ...node, position: positions[keyOfNode(node)] } : node
-      )));
-    }
-    scheduleFitView();
-  }, [flowNodes, flowEdges, centerKeyName, selectedKeyName, onAutoLayout, scheduleFitView]);
-
   const onLayoutModeChange = useCallback((event) => {
     const value = event.target.value;
-    const mode = value === 'reverse' || value === 'aligned' ? value : 'default';
+    const mode = (value === 'reverse' || value === 'aligned' || value === 'sourced') ? value : 'default';
     setLayoutMode(mode);
+    layoutModeRef.current = mode;
     applyLayout(mode);
   }, [applyLayout]);
 
+  const handleSaveSvg = useCallback(() => {
+    const internalById = new Map();
+    if (rfInstanceRef.current && typeof rfInstanceRef.current.getNodes === 'function') {
+      (rfInstanceRef.current.getNodes() || []).forEach((n) => internalById.set(String(n.id), n));
+    }
+    const nodesForExport = renderedNodes.map((node) => {
+      const internal = internalById.get(String(node.id));
+      if (!internal || !internal.measured) return node;
+      return { ...node, measured: internal.measured };
+    });
+    const svg = buildLineageSvg({
+      nodes: nodesForExport,
+      edges: renderedEdges,
+      selectedNodeId,
+      theme: currentLineageTheme(),
+      hostElement: hostRef.current,
+    });
+    const filename = lineageSvgFilename(centerKeyName || selectedKeyName || '');
+    return saveLineageSvgFile(svg, filename);
+  }, [renderedNodes, renderedEdges, selectedNodeId, centerKeyName, selectedKeyName, hostRef]);
+
   const selectedNode = selectedNodeId
-    ? flowNodes.find((node) => String(node.id) === selectedNodeId)
+    ? flowNodes.find((node) => !isGroupNode(node) && String(node.id) === selectedNodeId)
     : null;
   const selectedKey = selectedNode ? keyOfNode(selectedNode) : '';
   const selectedTableName = selectedNode ? (
@@ -1131,7 +2068,7 @@ export default function DataLineageCanvas({
           fitView
           fitViewOptions={FIT_VIEW_OPTIONS}
           onNodesChange={onNodesChange}
-          onNodeDragStop={onNodeDragStop}
+          onNodeDragStop={handleNodeDragStop}
           onSelectionChange={onSelectionChangeInternal}
           onPaneClick={onPaneClick}
           nodesDraggable={!isEdit || !readOnly}
@@ -1186,13 +2123,19 @@ export default function DataLineageCanvas({
                 aria-label="Auto layout"
                 value={layoutMode}
                 onChange={onLayoutModeChange}
-                disabled={flowNodes.length === 0}
+                disabled={datasetCount === 0}
               >
                 <option value="default">Default</option>
                 <option value="aligned">Aligned (Left-to-Right)</option>
                 <option value="reverse">Reverse (Right-to-Left)</option>
+                <option value="sourced">Sourced</option>
               </select>
             </label>
+            <button
+              type="button"
+              onClick={handleSaveSvg}
+              title="Save diagram as SVG"
+            >Save</button>
           </div>
           <div className="lineage-selection-panel">
             {selectedNode ? (
@@ -1225,7 +2168,7 @@ export default function DataLineageCanvas({
               </>
             ) : (
               <div className="lineage-selection-metrics">
-                Datasets: {flowNodes.length}
+                Datasets: {datasetCount}
               </div>
             )}
           </div>

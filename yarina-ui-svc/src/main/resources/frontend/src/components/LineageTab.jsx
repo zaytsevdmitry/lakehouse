@@ -36,9 +36,18 @@ function LineageTab({ dataSetKeyName }) {
   const [metadataLoadingByKey, setMetadataLoadingByKey] = useState({});
   const metadataCache = useRef({});
   const metadataInFlight = useRef(new Map());
+  // Guards against an in-flight depth reload overwriting datasets/positions that
+  // were added via Add sources / Add receivers after the reload started.
+  const graphRevisionRef = useRef(0);
+  const lastDataSetKeyRef = useRef(dataSetKeyName);
+  if (lastDataSetKeyRef.current !== dataSetKeyName) {
+    lastDataSetKeyRef.current = dataSetKeyName;
+    graphRevisionRef.current = 0;
+  }
 
   const fetcher = useCallback(async () => {
     const limit = depthValue(depth);
+    const revision = graphRevisionRef.current;
     const lineage = await fetchLineage(dataSetKeyName, {
       upstreamDepth: limit,
       downstreamDepth: limit,
@@ -46,6 +55,7 @@ function LineageTab({ dataSetKeyName }) {
     const vertices = lineage.vertices || [];
     const pairs = lineage.edges || [];
     return {
+      revision,
       lineage: { vertices, edges: pairs },
       layout: buildLineageLayout(dataSetKeyName, vertices, pairs),
     };
@@ -96,6 +106,7 @@ function LineageTab({ dataSetKeyName }) {
 
   useEffect(() => {
     if (!loaded) return;
+    if (loaded.revision !== graphRevisionRef.current) return;
     setGraph(loaded.lineage);
     setNodes(loaded.layout.nodes);
     setEdges(loaded.layout.edges);
@@ -104,6 +115,7 @@ function LineageTab({ dataSetKeyName }) {
 
   const addRelated = useCallback(async (key, side, requestedDepth) => {
     const limit = depthValue(requestedDepth);
+    graphRevisionRef.current += 1;
     setBusy(true);
     setAddError('');
     try {

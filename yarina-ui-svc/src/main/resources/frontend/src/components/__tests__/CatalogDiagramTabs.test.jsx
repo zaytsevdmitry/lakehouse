@@ -100,7 +100,7 @@ describe('LineageTab', () => {
     const layoutSelect = screen.getByRole('combobox', { name: 'Auto layout' });
     expect(layoutSelect).toHaveValue('default');
     expect([...layoutSelect.options].map((option) => option.value))
-      .toEqual(['default', 'aligned', 'reverse']);
+      .toEqual(['default', 'aligned', 'reverse', 'sourced']);
     expect(screen.queryByRole('button', { name: 'Auto layout' })).not.toBeInTheDocument();
     expect(flowNode(container, CENTER).querySelector('.lineage-handle--source').className)
       .toContain('react-flow__handle-right');
@@ -155,24 +155,26 @@ describe('LineageTab', () => {
     fireEvent.click((await screen.findByText(CENTER)).closest('.react-flow__node'));
     fireEvent.change(screen.getByRole('combobox', { name: 'Depth' }), { target: { value: '2' } });
 
+    // Single stable mock handles both directions so a late-resolving first call
+    // cannot be answered by a mock that was swapped for the second click.
     fetchLineage.mockImplementation(async (key, options) => {
       if (options.upstreamDepth === 2 && options.downstreamDepth === 0) {
         return { vertices: ['deep_source'], edges: [{ from: 'deep_source', to: key }] };
       }
-      return LINEAGE;
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Add sources' }));
-    expect(await screen.findByText('deep_source')).toBeInTheDocument();
-    expect(fetchLineage).toHaveBeenCalledWith(CENTER, { upstreamDepth: 2, downstreamDepth: 0 });
-
-    fetchLineage.mockImplementation(async (key, options) => {
       if (options.upstreamDepth === 0 && options.downstreamDepth === 2) {
         return { vertices: ['deep_receiver'], edges: [{ from: key, to: 'deep_receiver' }] };
       }
       return LINEAGE;
     });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add sources' })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Add sources' }));
+    expect(await screen.findByText('deep_source', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(fetchLineage).toHaveBeenCalledWith(CENTER, { upstreamDepth: 2, downstreamDepth: 0 });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add receivers' })).not.toBeDisabled());
     fireEvent.click(screen.getByRole('button', { name: 'Add receivers' }));
-    expect(await screen.findByText('deep_receiver')).toBeInTheDocument();
+    expect(await screen.findByText('deep_receiver', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(fetchLineage).toHaveBeenCalledWith(CENTER, { upstreamDepth: 0, downstreamDepth: 2 });
   });
 
@@ -247,6 +249,113 @@ describe('LineageTab', () => {
       expect(within(container.querySelector('.lineage-selection-panel')).getByText('pg.public.orders'))
         .toBeInTheDocument();
     });
+  });
+
+  it('rebuilds Sourced frames when async metadata arrives and restores flat layouts cleanly', async () => {
+    const metadataByKey = {
+      [CENTER]: { keyName: CENTER, dataSource: 'pg' },
+      downstream: { keyName: 'downstream', dataSource: { keyName: 'pg' } },
+      upstream: { keyName: 'upstream', dataSourceKeyName: 'kafka' },
+      root_source: { keyName: 'root_source', spec: { dataSource: { name: 'kafka' } } },
+      leaf_receiver: null,
+    };
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    fetchDataSet.mockImplementation(async (key) => {
+      await gate;
+      return metadataByKey[key] || null;
+    });
+
+    const { container } = render(<LineageTab dataSetKeyName={CENTER} />);
+    await screen.findByText(CENTER);
+    await waitFor(() => expect(fetchDataSet).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Auto layout' }), { target: { value: 'sourced' } });
+
+    // Before metadata arrives nothing is grouped, and no "Unknown" frame is invented.
+    expect(container.querySelectorAll('.lineage-datasource-group')).toHaveLength(0);
+    for (const key of LINEAGE.vertices) {
+      expect(flowNode(container, key)).not.toBeNull();
+    }
+    const panel = container.querySelector('.lineage-selection-panel');
+    expect(within(panel).getByText('Datasets: 5')).toBeInTheDocument();
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(container.querySelectorAll('.lineage-datasource-group')).toHaveLength(2));
+
+    const titles = [...container.querySelectorAll('.lineage-datasource-group-title')].map((el) => el.textContent);
+    expect(titles).toEqual(['kafka', 'pg']);
+    expect(container.querySelector('.lineage-datasource-group-title')?.textContent).not.toBe('Unknown');
+    expect(within(panel).getByText('Datasets: 5')).toBeInTheDocument();
+
+    const translateOf = (el) => {
+      const m = /translate\(\s*(-?[\d.eE]+)px,\s*(-?[\d.eE]+)px\)/.exec((el && el.style.transform) || '');
+      return m ? { x: Number(m[1]), y: Number(m[2]) } : { x: NaN, y: NaN };
+    };
+    const allWrappers = [...container.querySelectorAll('.react-flow__nodes > .react-flow__node')];
+    const wrapperIds = allWrappers.map((el) => el.getAttribute('data-id'));
+    const firstChildIdx = wrapperIds.findIndex((id) => !String(id).startsWith('ds-group:'));
+    // Group frame wrappers come strictly before dataset node wrappers in the DOM.
+    expect(wrapperIds.slice(0, firstChildIdx)).toEqual(['ds-group:kafka', 'ds-group:pg']);
+    wrapperIds.slice(firstChildIdx).forEach((id) => expect(String(id)).not.toMatch(/^ds-group:/));
+
+    let maxGroupBottom = -Infinity;
+    for (const name of ['kafka', 'pg']) {
+      const groupEl = container.querySelector(`.react-flow__node[data-id="ds-group:${name}"]`);
+      expect(Number(groupEl.style.zIndex)).toBeLessThan(0);
+      const gp = translateOf(groupEl);
+      const gw = parseFloat(groupEl.style.width);
+      const gh = parseFloat(groupEl.style.height);
+      expect(Number.isFinite(gp.x) && Number.isFinite(gp.y)).toBe(true);
+      expect(gw).toBeGreaterThan(0);
+      expect(gh).toBeGreaterThan(44);
+      maxGroupBottom = Math.max(maxGroupBottom, gp.y + gh);
+
+      const members = name === 'pg' ? [CENTER, 'downstream'] : ['upstream', 'root_source'];
+      for (const key of members) {
+        const childEl = flowNode(container, key);
+        const wrapperIdx = wrapperIds.indexOf(`node:${key}`);
+        expect(wrapperIdx).toBeGreaterThan(firstChildIdx - 1);
+        expect(Number(childEl.style.zIndex)).toBeGreaterThan(Number(groupEl.style.zIndex));
+        const cp = translateOf(childEl);
+        expect(cp.x).toBeGreaterThanOrEqual(gp.x + 24 - 2);
+        expect(cp.x + 200).toBeLessThanOrEqual(gp.x + gw + 2);
+        expect(cp.y).toBeGreaterThanOrEqual(gp.y + 44 - 2);
+        expect(cp.y + 110).toBeLessThanOrEqual(gp.y + gh + 2);
+      }
+    }
+
+    // Dataset whose metadata has no dataSource renders outside (below) all group frames.
+    const orphanPos = translateOf(flowNode(container, 'leaf_receiver'));
+    expect(Number.isFinite(orphanPos.x) && Number.isFinite(orphanPos.y)).toBe(true);
+    expect(orphanPos.y).toBeGreaterThanOrEqual(maxGroupBottom);
+
+    // Selection, chain panel and pane-click clear work in Sourced mode without losing frames.
+    fireEvent.click(flowNode(container, CENTER));
+    await waitFor(() => expect(within(panel).getByText('In: 2')).toBeInTheDocument());
+    expect(within(panel).getByText('Out: 2')).toBeInTheDocument();
+    expect(within(panel).getByText('Chain: 5')).toBeInTheDocument();
+    expect(container.querySelectorAll('.lineage-datasource-group')).toHaveLength(2);
+
+    fireEvent.click(container.querySelector('.react-flow__pane'));
+    await waitFor(() => expect(within(panel).getByText('Datasets: 5')).toBeInTheDocument());
+    expect(container.querySelectorAll('.lineage-datasource-group')).toHaveLength(2);
+
+    // Switching back to Default removes frames, parentId/extent and restores finite positions.
+    fireEvent.change(screen.getByRole('combobox', { name: 'Auto layout' }), { target: { value: 'default' } });
+    await waitFor(() => expect(container.querySelectorAll('.lineage-datasource-group')).toHaveLength(0));
+    const flatCoords = LINEAGE.vertices.map((key) => {
+      const el = flowNode(container, key);
+      expect(el).not.toBeNull();
+      const p = translateOf(el);
+      expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+      return `${p.x},${p.y}`;
+    });
+    expect(new Set(flatCoords).size).toBe(LINEAGE.vertices.length);
+    expect(within(panel).getByText('Datasets: 5')).toBeInTheDocument();
   });
 });
 
