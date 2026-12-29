@@ -22,6 +22,7 @@ import org.yarina.client.api.dto.configs.dataset.DataSetLineageDTO;
 import org.yarina.config.service.dataset.DataSetLineageService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -34,7 +35,9 @@ public class DataLineageController {
     }
 
     @GetMapping(Endpoint.DATA_LINEAGE_DATASET)
-    DataSetLineageDTO getDataSetLineageDTO(@PathVariable String keyName) {
-        return dataSetLineageService.findLineage(keyName);
+    DataSetLineageDTO getDataSetLineageDTO(@PathVariable String keyName,
+                                           @RequestParam(required = false) Integer upstreamDepth,
+                                           @RequestParam(required = false) Integer downstreamDepth) {
+        return dataSetLineageService.findLineage(keyName, upstreamDepth, downstreamDepth);
     }
 }

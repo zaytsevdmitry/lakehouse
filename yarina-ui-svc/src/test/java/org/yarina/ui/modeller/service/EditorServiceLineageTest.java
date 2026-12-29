@@ -124,6 +124,53 @@ class EditorServiceLineageTest {
     }
 
     @Test
+    void sourcesHonorDepthLimit() {
+        givenDataSetWorkspace();
+
+        assertThat(keys(editor.lineageSources(workspace.id(), "top", 1,
+                auth("alice", "analytics:VIEWER"))))
+                .containsExactly("middle", "base");
+        assertThat(keys(editor.lineageSources(workspace.id(), "top", 2,
+                auth("alice", "analytics:VIEWER"))))
+                .containsExactly("middle", "left", "base");
+        assertThat(keys(editor.lineageSources(workspace.id(), "top", 3,
+                auth("alice", "analytics:VIEWER"))))
+                .containsExactly("middle", "left", "base");
+    }
+
+    @Test
+    void sourcesUseShortestDepthWhenBranchesOverlap() {
+        givenDataSetWorkspace();
+        writeDataSet("leaf");
+        writeDataSet("branch", "shared");
+        writeDataSet("shared", "leaf");
+        writeDataSet("overlap", "branch", "shared");
+
+        assertThat(keys(editor.lineageSources(workspace.id(), "overlap", 2,
+                auth("alice", "analytics:VIEWER"))))
+                .containsExactly("branch", "shared", "leaf");
+        assertThat(keys(editor.lineageSources(workspace.id(), "overlap",
+                auth("alice", "analytics:VIEWER"))))
+                .containsExactly("branch", "shared", "leaf");
+    }
+
+    @Test
+    void receiversHonorDepthLimit() {
+        givenDataSetWorkspace();
+        writeDataSet("leaf_consumer", "consumer2");
+
+        assertThat(keys(editor.lineageReceivers(workspace.id(), "base", 1,
+                auth("alice", "analytics:VIEWER"))))
+                .containsExactly("left", "top", "top_again");
+        assertThat(keys(editor.lineageReceivers(workspace.id(), "base", 2,
+                auth("alice", "analytics:VIEWER"))))
+                .containsExactly("left", "top", "top_again", "middle", "consumer1", "consumer2");
+        assertThat(keys(editor.lineageReceivers(workspace.id(), "base", 3,
+                auth("alice", "analytics:VIEWER"))))
+                .containsExactly("left", "top", "top_again", "middle", "consumer1", "consumer2", "leaf_consumer");
+    }
+
+    @Test
     void cyclesAndSelfReferencesTerminate() {
         givenDataSetWorkspace();
         writeDataSet("cycle_a", "cycle_b");

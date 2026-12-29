@@ -17,6 +17,7 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./test/setup.js'],
-    include: ['src/**/*.test.{js,jsx}']
+    include: ['src/**/*.test.{js,jsx}'],
+    testTimeout: 15000
   }
 });

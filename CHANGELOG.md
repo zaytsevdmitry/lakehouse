@@ -1,5 +1,19 @@
 # Changelog
 
+## [12э\2]
+
+
+### Added
+
+#### Data lineage UI and BFF (`yarina-ui-svc`)
+- Catalog and Modeller data-lineage views now share `DataLineageCanvas`: depth selector (`1`/`2`/`3`/`All`), three auto-layout modes (`Default`, `Aligned (Left-to-Right)`, `Reverse (Right-to-Left)`), `Fit view`, full-screen expand, always-visible upper-left info panel (datasets count or full table name/key with Copy and `In/Out/Chain` metrics), chain highlighting, and root/leaf node colors.
+- Catalog `Lineage` preloads dataset metadata for graph vertices with a component-level cache and in-flight dedup so full table names and selection metrics are shown immediately; lineage BFF endpoints accept `upstreamDepth`/`downstreamDepth` (catalog) and `depth` (workspace sources/receivers, level-tracked cycle-safe traversal with `canView` checks).
+- Updated `yarina-ui-svc` EN/RU READMEs and frontend architecture docs; frontend tests extended for the lineage canvas, catalog tabs and section.
+- Fixed yarina-scheduler-svc task producer extended options
+### Changed
+
+- **Catalog UI (`yarina-ui-svc`)**: the tree filter is pinned above a scrollable tree container so it stays visible while browsing long catalogs.
+
 ## [1.2.1] — 2026-12-20
 
 ### Added

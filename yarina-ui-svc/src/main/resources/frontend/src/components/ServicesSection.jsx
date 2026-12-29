@@ -9,7 +9,9 @@ import {
   applyNodeChanges,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { fetchServiceEdges, fetchServiceVertices } from '../api.js';
+import { fetchServiceEdges, fetchServiceVertices, fetchServices } from '../api.js';
+import useRefreshable from '../hooks/useRefreshable.js';
+import RefreshButton from './RefreshButton.jsx';
 
 const NODE_W = 220;
 const NODE_H = 80;
@@ -17,10 +19,6 @@ const H_GAP = 80;
 const V_GAP = 40;
 const H_STEP = NODE_W + H_GAP;
 const V_STEP = NODE_H + V_GAP;
-
-const NODE_TYPES = {
-  serviceNode: ServiceNode,
-};
 
 const isBackLink = (from, to) =>
   from.startsWith('yarina-task-executor') && to === 'yarina-scheduler-svc';
@@ -48,7 +46,16 @@ function ServiceNode({ data }) {
   );
 }
 
-export default function ServicesSection({ services, error }) {
+const NODE_TYPES = {
+  serviceNode: ServiceNode,
+};
+
+const EMPTY_SERVICES = [];
+
+export default function ServicesSection() {
+  const { data, loading, error, refresh, lastUpdated } = useRefreshable(fetchServices, [], { immediate: true });
+  const services = data ?? EMPTY_SERVICES;
+
   const [edgesConfig, setEdgesConfig] = useState({});
   const [edgesError, setEdgesError] = useState('');
   const [verticesConfig, setVerticesConfig] = useState({});
@@ -216,14 +223,22 @@ export default function ServicesSection({ services, error }) {
     }
   }, []);
 
+  const hasData = services.length > 0;
+
   return (
     <section className="section">
-      <h2>Services</h2>
+      <div className="section-header">
+        <h2>Services</h2>
+        <RefreshButton loading={loading} onClick={refresh} lastUpdated={lastUpdated} />
+      </div>
       {error && <div className="error-box">Error: {error}</div>}
-      {!error && services.length === 0 && (
+      {!hasData && !loading && !error && (
         <div className="empty-box">No services configured.</div>
       )}
-      {!error && services.length > 0 && (
+      {!hasData && loading && (
+        <div className="empty-box">Loading...</div>
+      )}
+      {hasData && (
         <div className="services-flow">
           <ReactFlow
             nodes={nodes}
@@ -244,8 +259,7 @@ export default function ServicesSection({ services, error }) {
       {edgesError && <div className="empty-box">Edges error: {edgesError}</div>}
       {verticesError && <div className="empty-box">Vertices error: {verticesError}</div>}
       <ul className="services-list">
-        {!error &&
-          services.map((service) => (
+        {services.map((service) => (
             <li key={service.name} className="service-card">
               <div className="service-card-header">
                 <span className="service-name">{service.name}</span>

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchScheduleHeaders, fetchSchedules } from '../api.js';
 import PipelineSection from './PipelineSection.jsx';
+import useRefreshable from '../hooks/useRefreshable.js';
+import RefreshButton from './RefreshButton.jsx';
 
 const NAMES_MIN_PERCENT = 20;
 const NAMES_MAX_PERCENT = 60;
@@ -23,9 +25,6 @@ export default function SchedulesSection() {
   const initialDates = getInitialDates();
   const [fromDate, setFromDate] = useState(initialDates.fromDate);
   const [toDate, setToDate] = useState(initialDates.toDate);
-  const [schedules, setSchedules] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
 
   const [headers, setHeaders] = useState([]);
   const [headersError, setHeadersError] = useState('');
@@ -61,18 +60,16 @@ export default function SchedulesSection() {
     };
   }, [dragging]);
 
-  const load = () => {
-    setLoading(true);
-    setError('');
-    fetchSchedules(
+  const { data, loading, error, refresh, lastUpdated } = useRefreshable(
+    () => fetchSchedules(
       new Date(fromDate).toISOString(),
       new Date(toDate).toISOString(),
       Array.from(selected)
-    )
-      .then(setSchedules)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  };
+    ),
+    [],
+    { immediate: false }
+  );
+  const schedules = data ?? [];
 
   const toggleSelected = (keyName) => {
     setSelected((current) => {
@@ -197,9 +194,7 @@ export default function SchedulesSection() {
                   onChange={(e) => setToDate(e.target.value)}
                 />
               </div>
-              <button className="states-filter-button" onClick={load} disabled={loading}>
-                Refresh
-              </button>
+              <RefreshButton loading={loading} onClick={refresh} lastUpdated={lastUpdated} />
             </div>
             {error && <div className="error-box">Error: {error}</div>}
             {loading && <div className="empty-box">Loading...</div>}

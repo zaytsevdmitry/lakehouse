@@ -186,7 +186,7 @@ networks:
 Выполнить удаление контейнеров 
 
 ```shell
-docker compose down -v
+docker compose  --env-file ../../.env -f docker-compose.yaml down -v
 ```
 
 Очистить данные хранилища minio. Потребуются root привилегии тк сервис работает в контейнере под root  

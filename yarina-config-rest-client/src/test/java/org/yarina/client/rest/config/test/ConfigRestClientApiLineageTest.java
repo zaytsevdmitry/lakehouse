@@ -72,4 +72,21 @@ class ConfigRestClientApiLineageTest {
         assertThat(result.getEdges().get(0).getTo()).isEqualTo("consumer_b");
         server.verify();
     }
+
+    @Test
+    void getDataSetLineageDTOPassesDepthQueryParams() throws Exception {
+        DataSetLineageDTO expected = new DataSetLineageDTO();
+        expected.setVertices(List.of("target_ds"));
+        expected.setEdges(List.of());
+
+        String endpoint = Endpoint.DATA_LINEAGE_DATASET.replace("{keyName}", "target_ds")
+                + "?upstreamDepth=2&downstreamDepth=0";
+        server.expect(requestTo(endpoint))
+                .andRespond(withSuccess(objectMapper.writeValueAsString(expected), MediaType.APPLICATION_JSON));
+
+        DataSetLineageDTO result = client.getDataSetLineageDTO("target_ds", 2, 0);
+
+        assertThat(result.getVertices()).containsExactly("target_ds");
+        server.verify();
+    }
 }

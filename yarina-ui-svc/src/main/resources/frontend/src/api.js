@@ -40,8 +40,18 @@ export async function fetchDataSource(keyName) {
   return response.json();
 }
 
-export async function fetchLineage(keyName) {
-  const response = await apiFetch(`/api/catalog/dataset/${encodeURIComponent(keyName)}/lineage`);
+function queryString(params) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value !== undefined && value !== null) search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
+
+export async function fetchLineage(keyName, { upstreamDepth, downstreamDepth } = {}) {
+  const query = queryString({ upstreamDepth, downstreamDepth });
+  const response = await apiFetch(`/api/catalog/dataset/${encodeURIComponent(keyName)}/lineage${query}`);
   if (!response.ok) {
     throw new Error(`Failed to load lineage: ${response.status} ${await response.text()}`);
   }
@@ -297,6 +307,18 @@ export async function api(path, { method = 'GET', body } = {}) {
 /** Encodes each path segment individually so slashes inside keys stay intact. */
 export function encodePath(path) {
   return String(path).split('/').map(encodeURIComponent).join('/');
+}
+
+/** Upstream data sets of a workspace DataSet, with an optional step limit. */
+export async function fetchLineageSources(workspaceId, keyName, depth) {
+  const query = queryString({ keyName, depth });
+  return api(`/api/workspaces/${encodePath(workspaceId)}/lineage/sources${query}`);
+}
+
+/** Downstream data sets of a workspace DataSet, with an optional step limit. */
+export async function fetchLineageReceivers(workspaceId, keyName, depth) {
+  const query = queryString({ keyName, depth });
+  return api(`/api/workspaces/${encodePath(workspaceId)}/lineage/receivers${query}`);
 }
 
 /**

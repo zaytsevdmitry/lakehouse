@@ -111,12 +111,14 @@ src/main/resources/frontend
     ├── styles.css          # глобальный CSS: токены (CSS custom properties),
     │                       #       все стили компонентов (~3.3k строк)
     ├── hooks
-    │   └── useResizableSplit.js   # общее поведение перетаскивания разделителя
+    │   ├── useResizableSplit.js   # общее поведение перетаскивания разделителя
+    │   └── useRefreshable.js      # состояние/блокировка кнопки обновления
     └── components
         ├── ServicesSection.jsx    # граф сервисов (React Flow) + карточки статусов
         ├── CatalogsSection.jsx    # дерево каталога (рекурсивный TreeNode) + панель
         │                          #   вкладок (dataset / states / columns /
-        │                          #   constraints / lineage / model / relations)
+        │                          #   constraints / lineage / model / relations);
+        │                          #   фильтр закреплён над прокручиваемым деревом
         ├── SchedulesSection.jsx   # имена расписаний + запуски + PipelineSection
         ├── SparkJobsSection.jsx   # список Spark-подписок + детали + действия
         ├── VcsSection.jsx         # журнал синхронизации VCS + журнал объектов
@@ -130,22 +132,25 @@ src/main/resources/frontend
         ├── AdminView.jsx          # содержимое админа: все пространства, TTL, логи
         ├── FormEditor.jsx         # рендерер форм по схеме для конф. документов
         ├── ErDiagramEditor.jsx    # визуальное редактирование ER-диаграмм (React Flow)
-        ├── DataLineageDiagramEditor.jsx  # редактирование диаграмм линковки данных
-        │                          #   (React Flow; Add/Edit/Remove на холсте,
-        │                          #   Add sources/receivers, модалки
-        │                          #   выбора/подтверждения, авто-раскладка
-        │                          #   влево/вправо, полный экран)
+        ├── DataLineageDiagramEditor.jsx  # адаптер модделирования поверх
+        │                          #   DataLineageCanvas (режим редактирования)
+        ├── DataLineageCanvas.jsx  # общий рендерер линковки на React Flow:
+        │                          #   панель (Depth/Auto layout/Fit/полный экран),
+        │                          #   info-панель + метрики/copy, подсветка цепочки,
+        │                          #   цвета root/leaf, раскладки
+        │                          #   Default/Aligned/Reverse
         ├── DagEditor.jsx          # универсальное визуальное редактирование DAG
         ├── Pickers.jsx            # справочные пикеры (датасет / скрипт / DS…)
         ├── CodeEditor.jsx         # лёгкий редактор кода с подсветкой синтаксиса
         ├── Modal.jsx              # общая оболочка модальных окон
+        ├── RefreshButton.jsx      # общий элемент управления обновлением
         ├── PipelineSection.jsx    # DAG экземпляра расписания (акты + вложенные задачи)
-        ├── LineageTab.jsx         # граф линковки датасета (React Flow)
+        ├── LineageTab.jsx         # адаптер каталога поверх DataLineageCanvas
+        │                          #   (режим чтения, глубина, предзагрузка метаданных)
         ├── ModelTab.jsx           # скрипты моделей с подсветкой синтаксиса
         ├── RelationsTab.jsx       # представление ER-диаграммы (React Flow)
-        └── __tests__/             # unit-тесты Vitest для модделирования
-                                   #   (DataLineageDiagramEditor 33, EditorView 8,
-                                   #   FormEditor 7, WorkspacePicker 8) — см. §7
+        └── __tests__/             # unit-тесты Vitest/RTL (каталог, модделирование,
+                                   #   холст lineage, обновление) — см. §7
 ```
 
 Назначение каждой папки/файла:
@@ -158,9 +163,10 @@ src/main/resources/frontend
   плюс тестовую папку `__tests__/` для неё. Папок `context/`, `services/`,
   `utils/`, `types/` не существует; эквивалентная логика живёт прямо в
   компонентах.
-- **`hooks/`** — вынесенное переиспользуемое поведение UI; сейчас это один хук
+- **`hooks/`** — вынесенное переиспользуемое поведение UI:
   `useResizableSplit` (перетаскивание для изменения размера панелей,
-  `horizontal`/`vertical`).
+  `horizontal`/`vertical`) и `useRefreshable` (общая защита/состояние
+  обновления).
 - **`yaml.js`** — не зависящий от внешних библиотек парсер/сериализатор
   подмножества YAML, созданный для конфигурационных документов yarina (мапы,
   списки, скаляры, строки в кавычках, вложенность по отступам, блочные скаляры
@@ -196,7 +202,9 @@ Toolkit, Zustand, MobX или React Context. Всё состояние лока�
     предварительной активации раздела Modelling и автооткрытия пространства.
 - **Уровень раздела** — каждый `*Section` хранит свои данные, фильтры и
   UI-флаги:
-  - `CatalogsSection` (`selectedNode`, `dataSet`, `activeTab`, …);
+  - `CatalogsSection` (`selectedNode`, `dataSet`, `activeTab`, …); в левой панели
+    фильтр закреплён над прокручиваемым деревом (`.catalog-tree-scroll`), чтобы
+    при длинном дереве он не уезжал из виду.
   - `SchedulesSection`, `SparkJobsSection`, `VcsSection` (перечислены в
     `state-management.puml`);
   - `ModellerSection` — `profile` (из `/api/user`), `openWorkspace`,
@@ -214,6 +222,25 @@ Toolkit, Zustand, MobX или React Context. Всё состояние лока�
   `DataLineageDiagramEditor`, `DagEditor` (схемы по видам из `SchemaService`
   разворачиваются в модель формы `FormEditor`; графовые редакторы выводят свои
   списки узлов/рёбер из `doc`).
+- **Общий холст lineage** — `DataLineageCanvas` используется `LineageTab`
+  (каталог, только чтение) и `DataLineageDiagramEditor` (модделирование,
+  редактирование). Он владеет UI-состоянием холста: выбранный ключ, глубина
+  `upstream`/`downstream`, режим авто-раскладки (`default` / `aligned` /
+  `reverse`), полноэкранный флаг и вычисленная подсветка цепочки
+  (upstream/downstream BFS по видимым рёбрам). Идентификаторы узлов
+  нормализуются (`node:<key>` в каталоге, `<key>` в модделировании).
+  Информационная панель в левом верхнем углу видна всегда: без выделения —
+  `Datasets: <N>`, с выделением — полное имя таблицы
+  (`dataSource.databaseSchemaName.tableName`, при отсутствии — `keyName`) и
+  ключ с кнопками копирования, а также метрики `In/Out/Chain` (прямые входы,
+  прямые выходы, число уникальных предков/потомков вместе с выбранным узлом).
+- **Метаданные lineage** — `LineageTab` предзагружает метаданные DataSet для
+  вершин графа через `fetchDataSet` + `Promise.allSettled`, дедуплицируя
+  запросы in-flight и кэшируя результаты в ref (`metadataCache`) на время жизни
+  компонента; выбор узла также запускает загрузку метаданных.
+  `DataLineageDiagramEditor` передаёт метаданные из своего `dsByKey`. Метаданные
+  приходят props (`metadataByKey`/`metadataLoadingByKey`) и не записываются в
+  позиции узлов.
 - **Редакторы диаграмм** — `ErDiagramEditor` и `DataLineageDiagramEditor`
   дополнительно владеют загруженными документами указанных DataSet и
   состоянием своих диалогов: `dsByKey`/`dsByPath`, `loading`,
@@ -318,15 +345,22 @@ Query). Все вызовы централизованы в `src/api.js`, кот
   узел обновляется с сервера (`reloadOne`).
 - **Рекурсивное расширение линковки** — действия `Add sources`/`Add receivers`
   в `DataLineageDiagramEditor` вызывают
-  `GET /api/workspaces/{id}/lineage/sources?keyName=…` или
-  `.../lineage/receivers?keyName=…` для выбранного узла. BFF рекурсивно
-  обходит объявления `sources` DataSet в пространстве (DFS для источников,
-  BFS для получателей), отбрасывает дубликаты/циклы, фильтрует документы по
-  видимости доменов и возвращает плоский `FileContentResponse[]`. Редактор
-  разбирает полученный YAML, добавляет документы в `dsByKey` и вызывает
+  `GET /api/workspaces/{id}/lineage/sources?keyName=…&depth=…` или
+  `.../lineage/receivers?keyName=…&depth=…` для выбранного узла. BFF обходит
+  объявления `sources` DataSet в пространстве с ограничением глубины (DFS для
+  источников, BFS для получателей), отбрасывает дубликаты/циклы, фильтрует
+  документы по видимости доменов и возвращает плоский `FileContentResponse[]`.
+  Редактор разбирает полученный YAML, добавляет документы в `dsByKey` и вызывает
   `onChange(addLineageDatasets(doc, keys, distributeLineagePositions(...)))`:
   источники размещаются колонкой слева от выбранного узла, получатели — справа,
   с вертикальным центрированием.
+- **Линковка в каталоге (только чтение)** — `LineageTab` загружает рёбра графа
+  через `fetchLineage(keyName, { upstreamDepth, downstreamDepth })`
+  (`GET /api/catalog/dataset/{key}/lineage?upstreamDepth=…&downstreamDepth=…`).
+  После загрузки графа он предзагружает метаданные DataSet для видимых вершин
+  через `fetchDataSet` (`Promise.allSettled`, кэш компонента + дедупликация
+  in-flight), чтобы общий холст отображал полные имена таблиц и метрики
+  выделения.
 
 **Проксирование в dev-режиме.** `vite.config.js` проксирует `/api` →
 `http://localhost:8091`, так что dev-сервер общается с BFF точно так же, как в
@@ -340,14 +374,15 @@ production.
 |---|---|---|
 | Каталог | `fetchCatalogTree` | `GET /api/catalog/tree` |
 | Каталог | `fetchDataSet` / `fetchDataSource` | `GET /api/catalog/dataset/{key}` / `.../datasource/{key}` |
-| Каталог | `fetchLineage`, `fetchConstraints`, `fetchScript`, `fetchDataSetModelScript` | `GET /api/catalog/...` |
+| Каталог | `fetchLineage` | `GET /api/catalog/dataset/{key}/lineage?upstreamDepth=&downstreamDepth=` (глубина необязательна) |
+| Каталог | `fetchConstraints`, `fetchScript`, `fetchDataSetModelScript` | `GET /api/catalog/...` |
 | Каталог | `fetchStates` | `POST /api/states` |
 | Расписания | `fetchSchedules`, `fetchScheduleHeaders`, `fetchScheduleInstanceDAG` | `/api/schedules*` |
 | Сервисы | `fetchServices`, `fetchServiceEdges`, `fetchServiceVertices` | `/api/services*` |
 | Spark | `fetchSparkSubmissions`, `createSparkSubmission`, `fetchSparkStatus`, `killSparkSubmission`, `killAllSparkSubmissions`, `clearSparkCompleted`, `fetchSparkProperties` | `/api/spark-proxy/*` |
 | VCS | `fetchVcsSyncLogs`, `fetchVcsObjectLogs` | `/api/vcs/logs`, `/api/vcs/objects` (оба фильтруются по `domainKeyName`) |
 | Пользователь | `fetchCurrentUser`, `logout` | `GET /api/user`, `POST /logout` (полностраничная форма → `end_session` Keycloak) |
-| Модделирование | вызовы `api()` в `WorkspacePicker` / `EditorView` / `DataLineageDiagramEditor` / `AdminView` | `GET /api/vcs/workspaces`, `/api/vcs/branches`, `GET/POST/DELETE /api/vcs/workspace[/{id}]`, `POST /api/vcs/branch`, `POST /api/vcs/review/{id}`, `POST /api/vcs/workspace/{id}/restore`, `GET /api/schema[/{kind}]`, `/api/workspaces/{id}/tree|dirs|files`, `GET /api/workspaces/{id}/lineage/sources?keyName=…`, `GET /api/workspaces/{id}/lineage/receivers?keyName=…`, `POST /api/workspaces/{id}/files(rename|move)`, `POST /api/workspaces/{id}/dirs(move)`, `/api/workspace/admin/workspaces`, `/api/workspace/admin/settings/cleanup-ttl-hours`, `/api/workspace/admin/sync-logs` |
+| Модделирование | вызовы `api()` в `WorkspacePicker` / `EditorView` / `DataLineageDiagramEditor` / `AdminView` | `GET /api/vcs/workspaces`, `/api/vcs/branches`, `GET/POST/DELETE /api/vcs/workspace[/{id}]`, `POST /api/vcs/branch`, `POST /api/vcs/review/{id}`, `POST /api/vcs/workspace/{id}/restore`, `GET /api/schema[/{kind}]`, `/api/workspaces/{id}/tree|dirs|files`, `GET /api/workspaces/{id}/lineage/sources?keyName=…&depth=…`, `GET /api/workspaces/{id}/lineage/receivers?keyName=…&depth=…`, `POST /api/workspaces/{id}/files(rename|move)`, `POST /api/workspaces/{id}/dirs(move)`, `/api/workspace/admin/workspaces`, `/api/workspace/admin/settings/cleanup-ttl-hours`, `/api/workspace/admin/sync-logs` |
 
 ---
 
@@ -378,34 +413,35 @@ styled-components / CSS Modules. Переиспользование — прос
     `KindSchema` (`GET /api/schema`), а `FormEditor` рендерит скалярные поля,
     списки/объекты, код (тип `code`) и пикеры именованных элементов по этой
     схеме, формируя/обновляя один и тот же объект `doc`.
-  - `ErDiagramEditor` / `DataLineageDiagramEditor` / `DagEditor` — графовые
-    редакторы на React Flow, транслирующие YAML-документ в узлы+рёбра и
-    обратно. Редакторы диаграмм разделяют **панель инструментов на холсте**
-    (слева сверху `Add`/`Edit`/`Remove`), **пикер ссылок** на датасет
-    (`DataSetKeyPickerModal`), модалку **подтверждения** удаления, **форму
-    редактирования внутри модалки** (form/YAML, переиспользует `FormEditor`) и
-    **переключатель полноэкранного режима** (`<-->`/`>-<`, классы
-    `.diagram-expand` + `.diagram-fullscreen` как оверлей на хосте).
-    `DataLineageDiagramEditor` расширяет панель кнопками
-    `Add sources`/`Add receivers`: каждая загружает рекурсивно связанные
-    датасеты из BFF и добавляет их одной колонкой слева/справа от выбранного
-    узла с фиксированными метриками раскладки `NODE_WIDTH = 220`,
-    `NODE_HEIGHT = 110`, `NODE_GAP_X = 90`, `NODE_GAP_Y = 36`. Обе кнопки
-    доступны только при выбранном размещённом DataSet-узле и при отсутствии
-    уже выполняющегося запроса линковки. `DagEditor` — универсальный редактор
+  - `ErDiagramEditor` / `DataLineageCanvas` / `DataLineageDiagramEditor` /
+    `DagEditor` — графовые редакторы на React Flow, транслирующие документ в
+    узлы+рёбра и обратно. `DataLineageCanvas` — общий холст линковки (каталог
+    `LineageTab` и модделирование `DataLineageDiagramEditor`): селектор
+    `Depth` (`1`/`2`/`3`/`All`, по умолчанию `1`, для вверх и вниз),
+    `Auto layout` (`Default`, `Aligned (Left-to-Right)`,
+    `Reverse (Right-to-Left)`), `Fit view`, полноэкранный режим, всегда
+    видимая информационная панель слева сверху (число датасетов либо полное
+    имя таблицы/ключ с Copy и метриками `In/Out/Chain`), подсветка цепочки
+    (BFS вверх/вниз, приглушение остального) и цвета root/leaf по входящим/
+    исходящим связям. `DataLineageDiagramEditor` добавляет действия
+    редактирования (`Add`/`Edit`/`Remove`, `Add sources`/`Add receivers` с
+    выбранной глубиной) и модалки пикера/подтверждения/редактирования;
+    `Add sources`/`Add receivers` раскладывают связанные датасеты колонками
+    слева/справа с метриками `NODE_WIDTH=220`, `NODE_HEIGHT=110`,
+    `NODE_GAP_X=90`, `NODE_GAP_Y=36`. `DagEditor` — универсальный редактор
     узлов/рёбер, управляемый props `nodeField`/`edgeField`.
 - **Графовые/диаграммные представления** — используют **React Flow
   (`@xyflow/react` v12)** с пользовательскими типами узлов:
   - `ServiceNode` (ServicesSection) — узел `UP`/`DOWN` с цветом статуса;
   - `PipelineActNode` / `PipelineTaskNode` (PipelineSection) — контейнеры
     активностей с вложенными плитками задач (`parentId` + `extent: 'parent'`);
-  - `LineageNode` (LineageTab) — цветной центральный узел против боковых;
+  - `LineageNode` (`DataLineageCanvas`) — общий узел линковки для каталога и
+    модделирования: полное имя таблицы + опциональный `keyName`, акценты
+    выделения/root/leaf/missing/center, четыре хэндла (слева/справа, каждый
+    source+target) для обоих направлений раскладки;
   - `EntityNode` (RelationsTab) — карточка ER-сущности с колонками и хэндлами
     со всех четырёх сторон;
-  - `LineageNode` (`DataLineageDiagramEditor`) — узел линковки данных, стрелки
-    которого выводятся из карты `sources` каждого размещённого датасета
-    (отсутствующие источники рендерятся как пунктирные узлы «missing»);
-  - `ErDiagramEditor`/`DataLineageDiagramEditor`/`DagEditor` переиспользуют
+  - `ErDiagramEditor`/`DataLineageCanvas`/`DagEditor` переиспользуют
     узлы потока с хэндлами сущностей/рёбер для визуального редактирования
     документов ER, линковки данных и DAG.
 
@@ -544,7 +580,8 @@ const activateSection = (section) => {
 
 - **CatalogsSection** — `TableTabs` переключает Dataset / States / Columns /
   Constraints / Lineage / Model / Relations; выбор в дереве сбрасывает
-  `activeTab` в `'dataset'`.
+  `activeTab` в `'dataset'`. Фильтр слева закреплён над прокручиваемым деревом,
+  поэтому остаётся видимым при просмотре длинного каталога.
 - **ModelTab** — вертикальная лента вкладок переключает Scripts / Complete.
 - **VcsSection** — вкладки VCSLog / VCSObjectsSearch.
 - **ModellerSection** — `tabbed`-заголовок `My workspaces / Admin`
@@ -595,7 +632,7 @@ domain-driven RBAC: мутации требуют `EDITOR` (правка кон�
 | Формат модулей / цель | ESM (`"type": "module"`), цели Vite по умолчанию |
 | Язык | **JavaScript (JSX)** — без TypeScript |
 | Линтинг / форматирование | **Ничего не настроено** (нет ESLint, нет Prettier, нет скрипта `lint`) |
-| Тесты | **Vitest 3 + React Testing Library** (jsdom): `npm test` запускает `vitest run`; настраивается в блоке `test` файла `vite.config.js` (`globals`, `environment: 'jsdom'`, `setupFiles: ['./test/setup.js']`, `include: src/**/*.test.{js,jsx}`). Текущий набор (56 тестов) покрывает `DataLineageDiagramEditor` (33 теста: трансляция графа, сохранение позиций, перетаскивание, потоки Add/Edit/Remove + модалки, полноэкранный режим, доступность Add sources/Add receivers, рекурсивная загрузка линковки и авто-раскладка влево/вправо), `FormEditor` (7 тестов: выбор ключа source-map при переключении документов, защита от устаревших ключей, доступность remove/edit, сброс вкладки на экземпляр), `EditorView` (8 тестов, вкл. создание папки в корне домена, перемещение файла в корень домена, сценарий выхода из мультидоменного пространства после ревью, переключение `readOnly` по домену, сохранение редактируемости при одновременных `CONTROL`+`EDITOR` и сброс устаревшего ключа source-map при открытии другого датасета) и `WorkspacePicker` (8 тестов, вкл. предвыбор ветки по домену и включение/выключение `New branch` по возможности `editor`, в том числе при одновременных `CONTROL`+`EDITOR`). `test/setup.js` добавляет полифиллы для браузерных API, нужных React Flow в jsdom (ResizeObserver, `DOMMatrixReadOnly`, pointer capture, `getBoundingClientRect`, `offsetWidth/Height`). |
+| Тесты | **Vitest 3 + React Testing Library** (jsdom): `npm test` запускает `vitest run`; настраивается в блоке `test` файла `vite.config.js` (`globals`, `environment: 'jsdom'`, `setupFiles: ['./test/setup.js']`, `include: src/**/*.test.{js,jsx}`). Набор покрывает UI каталога и модделирования, включая `DataLineageCanvas` (инфо-панель/метрики, root/leaf, подсветка цепочки, раскладки Default/Aligned/Reverse), `DataLineageDiagramEditor` (трансляция графа, сохранение позиций, Add/Edit/Remove, расширение источников/приёмников по глубине), интеграцию `CatalogDiagramTabs`/`LineageTab` (глубина, предзагрузка метаданных, режимы раскладки), `CatalogsSection` (фильтр дерева + закреплённый фильтр), `FormEditor`, `EditorView`, `WorkspacePicker` и обновление данных. `test/setup.js` добавляет полифиллы для браузерных API, нужных React Flow в jsdom (ResizeObserver, `DOMMatrixReadOnly`, pointer capture, `getBoundingClientRect`, `offsetWidth/Height`). |
 | Менеджер пакетов | npm (`package.json` + `package-lock.json`) |
 
 Скрипты: `dev` (`vite`), `build` (`vite build`), `preview` (`vite preview`),
@@ -630,19 +667,15 @@ TypeScript или линтеры отсутствуют.
    round-trip произвольные документы. Бэкенд всё перевалидирует, поэтому риск
    ограничен, но настоящий `js-yaml` (или endpoint round-trip на бэкенде) сделал
    бы редактор lossless и перспективным.
-2. **Автоматическая проверка сосредоточена в модделировании.** Набор Vitest +
-   React Testing Library охраняет `DataLineageDiagramEditor` (трансляция
-   graph↔doc, сохранение перетаскивания, модальные потоки Add/Edit/Remove,
-   рекурсивные Add sources/Add receivers и авто-раскладку), `FormEditor` (выбор
-   ключа source-map и защита от устаревших ключей), `WorkspacePicker`
-   (предвыбор ветки по домену), плюс начальное покрытие `EditorView`, где
-   живёт логика мультидоменных пространств. Остальное приложение —
-   `ErDiagramEditor`, `DagEditor`, переключатель разделов, поток ревью — всё
-   ещё без линта, без проверки типов и без тестов; сетью безопасности для этих
-   поверхностей служит ручная сессия в браузере. Минимальный жизнеспособный
-   шаг: добавить ESLint + расширить RTL-набор на остальные редакторы
-   модделирования и поток save/restore; позже — набор Playwright для
-   переключателя разделов и полного workflow редактора.
+2. **Автоматическая проверка пока неполная.** Набор Vitest + React Testing
+   Library покрывает общий холст lineage и адаптеры модделирования, вкладки и
+   раздел каталога, потоки форм/редактора/пикера пространств и управление
+   обновлением. Остальное приложение — `ErDiagramEditor`, `DagEditor`, разделы
+   Services/Schedules/Spark/VCS, переключатель разделов и полные потоки
+   save/review — имеет ограниченное или отсутствующее покрытие; нет линта и
+   проверки типов. Минимальный жизнеспособный шаг: добавить ESLint + расширить
+   RTL-набор на остальные редакторы/разделы и поток save/restore; позже — набор
+   Playwright для переключателя разделов и полного workflow редактора.
 3. **Нет TypeScript.** Всё состояние проходит через динамические JS-объекты и
    props (`doc` из `parseYaml`, `KindSchema.fields`, `profile`,
    `WorkspaceResponse`), формы которых описаны лишь неявно. Типизация ответов
@@ -667,12 +700,12 @@ TypeScript или линтеры отсутствуют.
 6. **Логика раскладки и раскладки графов всё ещё дублируется.**
    `hooks/useResizableSplit` теперь покрывает UI VCS и модделирования, но
    `CatalogsSection`, `SchedulesSection`, `SparkJobsSection` и
-   `PipelineSection` по-прежнему реализуют разделитель inline. Аналогично
-   алгоритм слоистой раскладки графа существует в `ServicesSection`,
+   `PipelineSection` по-прежнему реализуют разделитель inline. Раскладка
+   линковки централизована в `DataLineageCanvas` (`Default`/`Aligned`/`Reverse`),
+   но алгоритмы слоистой раскладки остаются отдельно в `ServicesSection`,
    `PipelineSection` (`computeLayers`) и модделировании
-   `DagEditor`/`ErDiagramEditor`/`DataLineageDiagramEditor` (последний также
-   содержит отдельную раскладку колонок `distributeLineagePositions`) —
-   объединить в единую утилиту раскладки графов.
+   `DagEditor`/`ErDiagramEditor` — объединить там, где семантика совпадает, в
+   общую утилиту раскладки графов.
 7. **Смешанные императивы внутри компонентов.** `FormEditor` (~1.3k строк) и
    `EditorView` (~1k строк) смешивают загрузку данных, сложные формы, построение
    графов и диалоги в одном файле. Разделение каждого на модули
@@ -681,7 +714,8 @@ TypeScript или линтеры отсутствуют.
 8. **Нет кеширования тяжёлых данных каталога/графов.** Каждый выбор датасета
    заново грузит датасет и (в `RelationsTab`) его соседей; schedules/pipeline
    заново грузятся при выборе запуска; `EditorView` строит провайдеров пикеров,
-   перечитывая документы пространства при каждом открытии. Каждое нажатие
+   перечитывая документы пространства при каждом открытии. `LineageTab` держит
+   лишь кэш метаданных на уровне компонента на время сессии холста. Каждое нажатие
    `Add sources`/`Add receivers` также вызывает lineage-эндпоинт бэкенда,
    который заново сканирует и разбирает все YAML-файлы пространства, после чего
    фронтенд повторно загружает найденные документы, поэтому стоимость

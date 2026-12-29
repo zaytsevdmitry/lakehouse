@@ -45,6 +45,17 @@ public interface ConfigRestClientApi {
 
     DataSetLineageDTO getDataSetLineageDTO(String name);
 
+    /**
+     * Fetches the lineage cone of a data set with optional depth limits.
+     *
+     * @param name           key name of the target data set
+     * @param upstreamDepth  maximum number of source hops; {@code null} means unlimited, {@code 0} disables upstream
+     * @param downstreamDepth maximum number of receiver hops; {@code null} means unlimited, {@code 0} disables downstream
+     */
+    default DataSetLineageDTO getDataSetLineageDTO(String name, Integer upstreamDepth, Integer downstreamDepth) {
+        return getDataSetLineageDTO(name);
+    }
+
     ScenarioActTemplateDTO getScenarioActTemplateDTO(String name);
 
     ScheduleDTO getScheduleDTO(String name);

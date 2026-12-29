@@ -18,29 +18,16 @@
 package org.yarina.scheduler.configuration;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.yarina.common.ConfigurationPropertiesAbstract;
 
 import java.util.Map;
 
 @ConfigurationProperties(prefix = "yarina.scheduler.config.change.kafka.consumer")
-public class ConfigurationChangeConsumerKafkaConfigurationProperties {
-
-    private Map<String, String> properties;
-
+public class ConfigurationChangeConsumerKafkaConfigurationProperties extends ConfigurationPropertiesAbstract {
     private String topics;
-
-
-    public Map<String, String> getProperties() {
-        return properties;
-    }
-
-    public void setProperties(Map<String, String> properties) {
-        this.properties = properties;
-    }
-
     public String getTopics() {
         return topics;
     }
-
     public void setTopics(String topics) {
         this.topics = topics;
     }

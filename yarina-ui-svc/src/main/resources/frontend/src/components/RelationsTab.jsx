@@ -11,6 +11,8 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { fetchDataSet } from '../api.js';
+import RefreshButton from './RefreshButton.jsx';
+import useRefreshable from '../hooks/useRefreshable.js';
 
 const COLUMN_WIDTH = 320;
 const ROW_GAP = 60;
@@ -96,23 +98,15 @@ export function buildRelationsLayout(center, neighbors) {
   return nodes;
 }
 
+/**
+ * Refresh reloads the selected data set as well as all referenced (foreign key)
+ * neighbor data sets so the ER diagram reflects current metadata.
+ */
 export default function RelationsTab({ dataSet }) {
-  const [nodes, setNodes] = useState([]);
-  const [edges, setEdges] = useState([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const dataSetKey = dataSet ? dataSet.keyName : null;
 
-  useEffect(() => {
-    if (!dataSet) {
-      setNodes([]);
-      setEdges([]);
-      return;
-    }
-    setLoading(true);
-    setError('');
-
-    const constraints = dataSet.constraints || {};
+  const buildLayout = useCallback(async (center) => {
+    const constraints = center.constraints || {};
     const foreignRefs = Object.entries(constraints)
       .filter(([, constraint]) => constraint && constraint.type === 'foreign')
       .map(([name, constraint]) => ({
@@ -122,34 +116,57 @@ export default function RelationsTab({ dataSet }) {
       .filter((ref) => ref.dataSetKeyName);
 
     const uniqueKeys = [...new Set(foreignRefs.map((ref) => ref.dataSetKeyName))];
+    const neighbors = await Promise.all(uniqueKeys.map((key) => fetchDataSet(key)));
 
-    Promise.all(uniqueKeys.map((key) => fetchDataSet(key).catch(() => null)))
-      .then((neighbors) => {
-        const neighborByKey = new Map();
-        uniqueKeys.forEach((key, i) => {
-          if (neighbors[i]) neighborByKey.set(key, neighbors[i]);
-        });
+    const neighborByKey = new Map();
+    uniqueKeys.forEach((key, i) => neighborByKey.set(key, neighbors[i]));
 
-        const resultNodes = buildRelationsLayout(dataSet, [...neighborByKey.values()]);
+    return {
+      nodes: buildRelationsLayout(center, [...neighborByKey.values()]),
+      edges: foreignRefs.map((ref) => ({
+        id: `edge:${center.keyName}:${ref.dataSetKeyName}:${ref.name}`,
+        source: `node:${center.keyName}`,
+        target: `node:${ref.dataSetKeyName}`,
+        label: ref.name,
+        sourceHandle: 'source-right',
+        targetHandle: 'target-left',
+        markerEnd: { type: MarkerType.ArrowClosed },
+      })),
+    };
+  }, []);
 
-        const resultEdges = foreignRefs
-          .filter((ref) => neighborByKey.has(ref.dataSetKeyName))
-          .map((ref) => ({
-            id: `edge:${dataSet.keyName}:${ref.dataSetKeyName}:${ref.name}`,
-            source: `node:${dataSet.keyName}`,
-            target: `node:${ref.dataSetKeyName}`,
-            label: ref.name,
-            sourceHandle: 'source-right',
-            targetHandle: 'target-left',
-            markerEnd: { type: MarkerType.ArrowClosed },
-          }));
+  const centerRef = React.useRef(dataSet);
+  centerRef.current = dataSet;
+  const manualRefreshRef = React.useRef(false);
 
-        setNodes(resultNodes);
-        setEdges(resultEdges);
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [dataSet]);
+  const { data: layout, loading, error, refresh: refreshLayout } = useRefreshable(
+    async () => {
+      if (manualRefreshRef.current) {
+        manualRefreshRef.current = false;
+        centerRef.current = (await fetchDataSet(dataSetKey)) || dataSet;
+      }
+      return buildLayout(centerRef.current);
+    },
+    [dataSetKey],
+    { immediate: Boolean(dataSetKey) }
+  );
+
+  const refresh = useCallback(() => {
+    // Manual refresh reloads both the center data set and all its neighbors
+    // through the same guarded request (button disabled + hook loading guard).
+    manualRefreshRef.current = true;
+    refreshLayout();
+  }, [refreshLayout]);
+
+  const [nodes, setNodes] = useState([]);
+  const [edges, setEdges] = useState([]);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!layout) return;
+    setNodes(layout.nodes);
+    setEdges(layout.edges);
+  }, [layout]);
 
   // Relations are movable: drag/selection changes are applied to the local nodes.
   const onNodesChange = useCallback((changes) => {
@@ -162,12 +179,15 @@ export default function RelationsTab({ dataSet }) {
 
   return (
     <div className="relations-tab">
+      <div className="tab-toolbar">
+        <RefreshButton loading={loading} onClick={() => load(true)} title="Обновить связи" />
+      </div>
       {error && <div className="error-box">Error: {error}</div>}
-      {loading && <div className="empty-box">Loading...</div>}
-      {!error && !loading && (
+      {!layout && loading && <div className="empty-box">Loading...</div>}
+      {layout && (
         <div className={`relations-host${expanded ? ' diagram-fullscreen' : ''}`}>
           <ReactFlow
-            key={dataSet.keyName}
+            key={dataSetKey}
             className="relations-flow"
             nodes={nodes}
             edges={edges}

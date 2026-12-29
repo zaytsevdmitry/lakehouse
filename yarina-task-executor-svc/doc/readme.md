@@ -247,7 +247,7 @@ yarina:
 | `yarina.task-executor.service.max-lock-retries` | Number of lock acquisition attempts when the scheduler is temporarily unavailable |
 | `yarina.task-executor.service.max-lock-retries-duration-ms` | Delay between lock attempts |
 | `yarina.task-executor.service.id` | Instance identifier within the executor group (pod/host name). Sent to the scheduler on task lock |
-| `yarina.task-executor.scheduled.task.kafka.consumer.concurrency` | Number of task consumption threads |
+| `yarina.task-executor.scheduled.task.max-concurrent-tasks` | Number of task consumption threads |
 | `...consumer.properties.bootstrap.servers` | Kafka broker address |
 | `...consumer.properties.group.id` | Executor group. Must match the task's `taskExecutionServiceGroupName`, otherwise the task is ignored |
 | `...consumer.properties.auto.offset.reset` | Offset reset strategy when no offset exists |

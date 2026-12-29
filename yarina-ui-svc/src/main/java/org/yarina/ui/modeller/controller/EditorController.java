@@ -62,15 +62,17 @@ public class EditorController {
     @GetMapping("/lineage/sources")
     public List<FileContentResponse> lineageSources(@PathVariable String workspaceId,
                                                     @RequestParam("keyName") String keyName,
+                                                    @RequestParam(required = false) Integer depth,
                                                     Authentication authentication) {
-        return editor.lineageSources(workspaceId, keyName, authentication);
+        return editor.lineageSources(workspaceId, keyName, depth, authentication);
     }
 
     @GetMapping("/lineage/receivers")
     public List<FileContentResponse> lineageReceivers(@PathVariable String workspaceId,
                                                       @RequestParam("keyName") String keyName,
+                                                      @RequestParam(required = false) Integer depth,
                                                       Authentication authentication) {
-        return editor.lineageReceivers(workspaceId, keyName, authentication);
+        return editor.lineageReceivers(workspaceId, keyName, depth, authentication);
     }
 
     @PostMapping("/files")

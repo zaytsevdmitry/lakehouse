@@ -245,7 +245,7 @@ yarina:
 | `yarina.task-executor.service.max-lock-retries` | Число попыток взять блокировку при временной недоступности планировщика |
 | `yarina.task-executor.service.max-lock-retries-duration-ms` | Задержка между попытками блокировки |
 | `yarina.task-executor.service.id` | Идентификатор экземпляра в группе исполнителей (имя пода/хоста). Отправляется планировщику при блокировке |
-| `yarina.task-executor.scheduled.task.kafka.consumer.concurrency` | Число потоков потребления задач |
+| `yarina.task-executor.scheduled.task.max-concurrent-tasks` | Число потоков потребления задач |
 | `...consumer.properties.bootstrap.servers` | Адрес Kafka-брокера |
 | `...consumer.properties.group.id` | Группа исполнителя. Должна совпадать с `taskExecutionServiceGroupName` задачи, иначе задача игнорируется |
 | `...consumer.properties.auto.offset.reset` | Стратегия смещения при отсутствии offset |

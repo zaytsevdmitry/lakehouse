@@ -14,7 +14,7 @@
 Разделы интерфейса:
 
 - **Services** — граф сервисов yarina и их статус (`UP`/`DOWN`) по health-check.
-- **Catalog** — дерево каталога данных: источники → схемы → датасеты; просмотр датасета (модель/DDL, линковка, ограничения) и источника данных.
+- **Catalog** — дерево каталога данных: источники → схемы → датасеты; просмотр датасета (модель/DDL, линковка, ограничения) и источника данных. Поле фильтра закреплено над прокручиваемым деревом; граф lineage используется совместно с редактором **Data Lineage Diagram** в Modelling (см. [Граф lineage](#граф-lineage)).
 - **Schedules** — список запусков расписаний за интервал, DAG запуска расписания.
 - **SparkJobs** — список Spark-подписок через `yarina-task-proxy-for-spark`: создание, статус, kill, kill all, clear.
 - **VCS** — журнал синхронизации GitOps-конфигурации (коммиты) и журнал объектов `yarina-config-svc`.
@@ -176,6 +176,34 @@ yarina:
 - rename сохраняет исходное расширение (`script.sql` остаётся `.sql`); `.tmp` и
   `_workspace.json` отклоняются как нередактируемые.
 
+### Граф lineage
+
+Вкладка **Lineage** в каталоге и редактор **Data Lineage Diagram** в Modelling используют
+общий холст на React Flow (`DataLineageCanvas`). Возможности:
+
+- **Depth** (`1`, `2`, `3`, `All`; по умолчанию `1`) — ограничивает глубину обхода вверх и
+  вниз по графу одновременно.
+- **Auto layout** — `Default` (центрирование относительно выбранного датасета),
+  `Aligned (Left-to-Right)` (все корневые датасеты в самой левой колонке, все конечные — в
+  самой правой, промежуточные распределяются по длине максимального пути),
+  `Reverse (Right-to-Left)` (источники справа, приёмники слева). Смена режима сразу
+  применяет раскладку и подгоняет масштаб.
+- **Информационная панель в левом верхнем углу** — видна всегда. Без выбранного узла
+  показывает `Datasets: <N>`; при выборе — полное имя таблицы
+  (`dataSource.databaseSchemaName.tableName`, при отсутствии — key name) и ключ датасета с
+  кнопками **Copy**, а также метрики `In: X · Out: Y · Chain: Z` (прямые входы, прямые
+  выходы и число уникальных предков/потомков вместе с выбранным узлом).
+- **Подсветка цепочки** — при выборе узла подсвечиваются его upstream/downstream цепочка
+  (акцентные связи, яркие узлы), остальное приглушается; клик по пустому холсту снимает
+  выделение. Корневые узлы (`incoming = 0`) — янтарные, конечные (`outgoing = 0`) —
+  светло-жёлтые; акценты «отсутствующий»/«центральный» имеют приоритет.
+- **Fit view / полноэкранный режим** — подгонка графа под область просмотра и разворачивание
+  холста на всю страницу для больших графов.
+
+В каталоге метаданные датасетов (включая полное имя таблицы) предварительно загружаются для
+вершин графа и кэшируются на время работы вкладки; в Modelling метаданные берутся из
+документов, загруженных в рабочее пространство.
+
 ### Автоматизация lineage в редакторах диаграмм
 
 Два read-only эндпоинта рабочего пространства отдают граф датасетов, построенный по
@@ -183,16 +211,17 @@ yarina:
 
 | Эндпоинт | Смысл |
 |---|---|
-| `GET /api/workspaces/{workspaceId}/lineage/sources?keyName=<dataSet>` | Все транзитивные **источники** (всё, что питает выбранный датасет) |
-| `GET /api/workspaces/{workspaceId}/lineage/receivers?keyName=<dataSet>` | Все транзитивные **приёмники** (всё, что питается выбранным датасетом) |
+| `GET /api/workspaces/{workspaceId}/lineage/sources?keyName=<dataSet>&depth=<N>` | **Источники** (всё, что питает выбранный датасет); `depth` необязателен |
+| `GET /api/workspaces/{workspaceId}/lineage/receivers?keyName=<dataSet>&depth=<N>` | **Приёмники** (всё, что питается выбранным датасетом); `depth` необязателен |
 
-Оба обхода безопасны к циклам (каждый ключ обрабатывается один раз), поле `sources`
-принимается и как карта, и как список, а для каждой возвращаемой вершины проверяется роль
-уровня `VIEWER` на её домен. Редактор **Data Lineage Diagram** использует эти эндпоинты для
-действий **Add sources** и **Add receivers**: недостающие узлы добавляются и раскладываются
-колонками слева (источники) или справа (приёмники) от выбранного датасета. Диаграммы lineage
-и связей в каталоге используют ту же слоистую раскладку слева направо (upstream слева,
-downstream справа) и позволяют перетаскивать узлы.
+Оба обхода безопасны к циклам (каждый ключ обрабатывается один раз на лучшем уровне), поле
+`sources` принимается и как карта, и как список, а для каждой возвращаемой вершины проверяется
+роль уровня `VIEWER` на её домен. Редактор **Data Lineage Diagram** использует эти эндпоинты для
+действий **Add sources** и **Add receivers** (с учётом выбранного `Depth`): недостающие узлы
+добавляются и раскладываются колонками слева (источники) или справа (приёмники) от выбранного
+датасета. Эндпоинт lineage в каталоге также принимает необязательные параметры
+`upstreamDepth` / `downstreamDepth` для ограничения видимого графа; вкладка связей использует
+собственную слоистую раскладку слева направо, а узлы lineage можно перетаскивать.
 
 ### Диагностика экспорта рабочего пространства
 
@@ -267,7 +296,7 @@ downstream справа) и позволяют перетаскивать узл
   - DTO (`dto`): `KindSchema`, `FieldSchema`, `TreeResponse`, `FileContentResponse`, `WorkspaceResponse`, DTO ревью/restore и др.;
 - `SecurityConfig` — OAuth2-логин BFF + RBAC модделирования (см. Безопасность);
 - `GlobalExceptionHandler` — единая обработка ошибок;
-- фронтенд (`src/main/resources/frontend`): React + Vite, включая визуальные редакторы модделирования (`ErDiagramEditor`, `DataLineageDiagramEditor`, `DagEditor` — на React Flow) и набор unit-тестов на Vitest.
+- фронтенд (`src/main/resources/frontend`): React + Vite, включая общий холст lineage (`DataLineageCanvas`, используется вкладкой `LineageTab` в каталоге и `DataLineageDiagramEditor` в модделировании), остальные визуальные редакторы (`ErDiagramEditor`, `DagEditor` — на React Flow) и набор unit-тестов на Vitest.
 
 Зависимости: `yarina-domain-api` (общая VCS-библиотека: `VcsClient`, его реализация на JGit, учётные данные и спецификация с фабрикой по домену), `yarina-common` (общие константы и DTO конфигурации, используемые редакторами — например enum `YamlMetadataKind`, покрывающий виды `ERDiagram` и `DataLineageDiagram`, а также соответствующие `ERDiagramDTO` / `DataLineageDiagramDTO`), `yarina-config-rest-client`, `yarina-scheduler-rest-client`, `yarina-state-rest-client`, `yarina-task-proxy-for-spark-rest-client`, `jackson-dataformat-yaml`, `org.eclipse.jgit` (+ SSH), Spring Boot OAuth2 client и resource server.
 
@@ -277,7 +306,7 @@ downstream справа) и позволяют перетаскивать узл
 |---|---|---|
 | GET | `/api/catalog/tree` | Дерево каталога: источники → схемы → датасеты |
 | GET | `/api/catalog/dataset/{keyName}` | Датасет по ключевому имени |
-| GET | `/api/catalog/dataset/{keyName}/lineage` | Линковка датасета |
+| GET | `/api/catalog/dataset/{keyName}/lineage` | Линковка датасета (необязательные `upstreamDepth`, `downstreamDepth`) |
 | GET | `/api/catalog/dataset/{keyName}/constraints` | Ограничения датасета |
 | GET | `/api/catalog/script/{key}` | SQL-скрипт по ключу |
 | GET | `/api/catalog/dataset/{keyName}/model-script` | Модель (DDL) датасета |
@@ -309,8 +338,8 @@ downstream справа) и позволяют перетаскивать узл
 | GET | `/api/schema` | Схемы форм всех видов конфигурации |
 | GET | `/api/schema/{kind}` | Схема формы одного вида конфигурации |
 | GET | `/api/workspaces/{workspaceId}/tree` | Дерево файлов рабочего пространства |
-| GET | `/api/workspaces/{workspaceId}/lineage/sources` | Транзитивные источники датасета `keyName` внутри пространства |
-| GET | `/api/workspaces/{workspaceId}/lineage/receivers` | Транзитивные приёмники датасета `keyName` внутри пространства |
+| GET | `/api/workspaces/{workspaceId}/lineage/sources` | Источники датасета `keyName` внутри пространства (необязательный `depth`) |
+| GET | `/api/workspaces/{workspaceId}/lineage/receivers` | Приёмники датасета `keyName` внутри пространства (необязательный `depth`) |
 | GET | `/api/workspaces/{workspaceId}/dirs` | Список каталогов |
 | POST | `/api/workspaces/{workspaceId}/dirs` | Создать каталог |
 | POST | `/api/workspaces/{workspaceId}/dirs/move` | Переместить каталог |

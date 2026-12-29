@@ -47,7 +47,7 @@ spec:
             -Dyarina.client.rest.state.server.url={{ $root.clients.stateUrl }}
             -Dyarina.task-executor.scheduled.task.kafka.consumer.properties.group.id={{ $instance.groupId }}
             -Dyarina.task-executor.service.id={{ $instance.serviceId }}
-            -Dyarina.task-executor.scheduled.task.kafka.consumer.concurrency={{ $instance.concurrency }}
+            -Dyarina.task-executor.scheduled.task.max-concurrent-tasks={{ $instance.concurrency }}
             -Dyarina.task-executor.scheduled.task.kafka.consumer.properties.bootstrap.servers={{ $root.kafka.bootstrapServers }}
             -jar /opt/yarina-task-executor-svc-{{ (required "global.yarinaVersion is required: pass --set global.yarinaVersion=$YARINA_VERSION (see demo/k8s/.env)" (index (default (dict) $.Values.global) "yarinaVersion")) }}-jar-with-dependencies.jar"
 {{- end }}
