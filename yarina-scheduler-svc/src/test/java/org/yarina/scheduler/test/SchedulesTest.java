@@ -30,6 +30,7 @@ import org.yarina.client.rest.config.ConfigRestClientApi;
 import org.yarina.jinja.java.JinJavaUtils;
 import org.yarina.jinja.java.configuration.JinJavaConfiguration;
 import org.yarina.scheduler.configuration.ConfigurationChangeConsumerKafkaConfigurationProperties;
+import org.yarina.scheduler.configuration.ScheduledTaskDTOKafkaProducerConfigurationProperties;
 import org.yarina.scheduler.entities.*;
 import org.yarina.scheduler.repository.*;
 import org.yarina.scheduler.service.BuildService;
@@ -69,7 +70,10 @@ import java.util.Objects;
                 "yarina.scheduler.schedule.task.kafka.producer.topic=test_send_scheduled_task_topic",
                 "scheduling.enabled: false"
         })
-@EnableConfigurationProperties(value = ConfigurationChangeConsumerKafkaConfigurationProperties.class)
+@EnableConfigurationProperties(value = {
+        ConfigurationChangeConsumerKafkaConfigurationProperties.class,
+        ScheduledTaskDTOKafkaProducerConfigurationProperties.class
+})
 @ComponentScan(basePackages = {
         "org.yarina.scheduler"
 },

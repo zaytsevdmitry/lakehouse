@@ -19,6 +19,7 @@ package org.yarina.scheduler.configuration;
 
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.LongSerializer;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.yarina.client.api.dto.scheduler.tasks.ScheduledTaskMsgDTO;
 import org.yarina.client.api.serialization.task.ScheduledTaskMsgKafkaSerializer;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,9 +34,9 @@ import java.util.Map;
 
 @Configuration
 public class ScheduledTaskDTOKafkaProducerConfiguration {
-    @Value("${yarina.scheduler.schedule.task.kafka.producer.properties.bootstrap.servers}")
-    private String bootstrapServers;
 
+    @Autowired
+    ScheduledTaskDTOKafkaProducerConfigurationProperties scheduledTaskDTOKafkaProducerConfigurationProperties;
     @Bean
     public ProducerFactory<Long, ScheduledTaskMsgDTO> producerFactory() {
         return new DefaultKafkaProducerFactory<>(producerConfigs());
@@ -43,11 +44,9 @@ public class ScheduledTaskDTOKafkaProducerConfiguration {
 
     @Bean
     public Map<String, Object> producerConfigs() {
-        Map<String, Object> props = new HashMap<>();
-        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        Map<String, Object> props = new HashMap<>(scheduledTaskDTOKafkaProducerConfigurationProperties.getProperties());
         props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, LongSerializer.class);
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ScheduledTaskMsgKafkaSerializer.class);
-        // See https://kafka.apache.org/documentation/#producerconfigs for more properties
         return props;
     }
 

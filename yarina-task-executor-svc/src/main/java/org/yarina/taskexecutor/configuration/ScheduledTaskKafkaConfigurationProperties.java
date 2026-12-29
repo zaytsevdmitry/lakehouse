@@ -18,9 +18,10 @@
 package org.yarina.taskexecutor.configuration;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.yarina.common.ConfigurationPropertiesAbstract;
 
 @ConfigurationProperties(prefix = "yarina.task-executor.scheduled.task.kafka.consumer")
-public class ScheduledTaskKafkaConfigurationProperties extends AbstractConfigurationProperties {
+public class ScheduledTaskKafkaConfigurationProperties extends ConfigurationPropertiesAbstract {
 
 }
 

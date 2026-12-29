@@ -19,6 +19,7 @@ package org.yarina.scheduler;
 
 import org.yarina.jinja.java.configuration.JinJavaConfiguration;
 import org.yarina.scheduler.configuration.ConfigurationChangeConsumerKafkaConfigurationProperties;
+import org.yarina.scheduler.configuration.ScheduledTaskDTOKafkaProducerConfigurationProperties;
 import org.yarina.scheduler.configuration.SchedulerTaskRetryProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -32,6 +33,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 scanBasePackageClasses = {JinJavaConfiguration.class})
 
 @EnableConfigurationProperties(value = {ConfigurationChangeConsumerKafkaConfigurationProperties.class,
+        ScheduledTaskDTOKafkaProducerConfigurationProperties.class,
         SchedulerTaskRetryProperties.class})
 public class YarinaSchedulerApp {
     public static void main(String[] args) {

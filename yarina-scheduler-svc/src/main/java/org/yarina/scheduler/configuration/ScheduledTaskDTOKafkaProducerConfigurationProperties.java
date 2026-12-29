@@ -15,22 +15,14 @@
  * limitations under the License.
  */
 
-package org.yarina.taskexecutor.configuration;
+package org.yarina.scheduler.configuration;
 
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.yarina.common.ConfigurationPropertiesAbstract;
 
-import java.util.HashMap;
 import java.util.Map;
 
-public abstract class AbstractConfigurationProperties {
-
-    private Map<String, String> properties = new HashMap<>();
-
-    public Map<String, String> getProperties() {
-        return properties;
-    }
-
-    public void setProperties(Map<String, String> properties) {
-        this.properties = properties;
-    }
+@ConfigurationProperties(prefix = "yarina.scheduler.schedule.task.kafka.producer")
+public class ScheduledTaskDTOKafkaProducerConfigurationProperties extends ConfigurationPropertiesAbstract {
+    // See https://kafka.apache.org/documentation/#producerconfigs for more properties
 }
-
